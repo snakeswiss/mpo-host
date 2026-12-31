@@ -229,9 +229,7 @@ void App::PageServer() {
         if (Button("icancel", T("b_cancel"), T("b_cancel"), T("h_install_cancel"), true, true) && server_) server_->CancelInstall();
     } else {
         ServerOldBlock(false);
-        const bool noPart = st.agent.empty() && PackPublic();
-        if (noPart) Para(T("p_no_part"), kWarnInk);
-        if (Button("install", st.agent.empty() ? T("b_install") : T("b_update"), T("b_install"), T("h_install"), Connected() && !noPart)) {
+        if (Button("install", st.agent.empty() ? T("b_install") : T("b_update"), T("b_install"), T("h_install"), Connected())) {
             if (st.agent.empty()) Ask(T("q_install"), [this] { StartInstall(false); });
             else AskUpdate();
         }
@@ -240,12 +238,11 @@ void App::PageServer() {
             Ask(TrMsg(ip.ask), [this] { StartInstall(false, true); });
         }
         if (ip.done) Para(ip.ok ? T("ok_installed") : TrMsg(ip.error), ip.ok ? kOk : kErrInk);
-        if (ip.done && ip.ok && !ip.without.empty()) Para(TrMsg(ip.without), kInfoInk);
     }
     // (a warning whole, over as many lines as it needs; the others one row each)
     for (size_t i = 0; i < ip.lines.size(); ++i) {
         const std::string& l = ip.lines[i];
-        if (l.rfind("@iw_", 0) == 0 && l.rfind("@iw_parts|", 0) != 0) Para(TrMsg(l), kWarnInk);
+        if (l.rfind("@iw_", 0) == 0) Para(TrMsg(l), kWarnInk);
         else LineRow(("il" + std::to_string(i)).c_str(), "", TrMsg(l), kWhite);
     }
     // how many hosts and dolls together (contract 1.18): the server's own number, or the owner's

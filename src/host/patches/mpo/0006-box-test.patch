@@ -1,0 +1,21 @@
+--- a/src/game/display.cpp
++++ b/src/game/display.cpp
+@@ -17,6 +17,9 @@
+ #include "Core/MemMap.h"
+ #include "GPU/Common/MpoDisplay.h"
+ 
++// MPO Host (src/host/box_test_hook.cpp): stands in for the game's cull test while the picture is not widened; null = the game's code.
++void (*g_mpoHostBoxTest)(rc::Ctx *c, rc::u32 fb, rc::GuestFn original) = nullptr;
++
+ namespace mpo {
+ namespace display {
+ namespace {
+@@ -375,7 +378,7 @@
+ // Cull test (box a0, a1, depth a2 or 0): result in v0, 2 = outside
+ void CullTestHook(rc::Ctx *c, u32 fb, rc::GuestFn original) {
+ 	if (!g_inPass) {
+-		original(c, fb);
++		(g_mpoHostBoxTest ? g_mpoHostBoxTest(c, fb, original) : original(c, fb));
+ 		return;
+ 	}
+ 	const float zoom = MpoDisplay::AppliedZoom();

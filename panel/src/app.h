@@ -136,7 +136,7 @@ private:
     InstallSources Sources() const;
     std::string DiscIdOf(int game) const;   // the disc id of the image given for that game ("" none or unreadable)
     void StartInstall(bool update, bool stopMgo1 = false);
-    bool PackPublic();                 // the package beside this program is the public one: it can set up no new host
+    bool CustomMaps();                 // the server's game program can load SaveMGO's custom maps (before an installation: the package's)
     bool mgo1Asked_ = false;           // the question of the last installation (install().ask) was put to the owner
     bool ServerOld(std::string& has, std::string& mine);      // the server runs another package than this program's (both by name)
     void ServerOldBlock(bool dashboard);                        // said when it is so; on DASHBOARD with its button
@@ -405,7 +405,7 @@ private:
     bool newPwWanted_ = false;         // the server runs nothing before it has a new password
     bool packRead_ = false;
     std::string packVersion_;          // the server package beside this program (PackVersion, read once)
-    int packPublic_ = -1;              // PackPublic (-1: not read yet)
+    int packMaps_ = -1;                // the package beside this program brings the custom maps' part (-1: not read yet)
     char qsRoomPw_[16] = "";           // the room's password lock, sent with the CREATE GAME settings (empty: not sent)
     int qsGame_ = GAME_PLUS;
 

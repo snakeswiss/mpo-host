@@ -1,0 +1,145 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: GPL-2.0-or-later
+"""mpo-dollgate: the lobby of one MPO Host bot's accountless dolls, on its own machine (the project's notes).
+
+  mpo-dollgate serve  --bot B [--state-dir DIR] [--port-base P] [--stun-ips 127.0.0.2,127.0.0.3]
+                      [--weapon-params FILE | --weapon-params-url URL] [--log FILE] [--trace]
+  mpo-dollgate ini    --bot B [--state-dir DIR] [--port-base P]          a doll's mpo_net.ini, on stdout
+  mpo-dollgate names  --bot B [--state-dir DIR]                          every doll's name (JSON)
+  mpo-dollgate rename --bot B [--state-dir DIR] N NAME                   doll N's name ("" = its default)
+  mpo-dollgate drop   --bot B [--state-dir DIR] N                        forced leave: doll N's lobby connection is
+                      closed; its game leaves the match and the host's game drops it at once (the project's notes)
+
+Ports of bot B (127.0.0.1): gate 5900 + 10 (B - 1), account +1, lobby +2, web +3; STUN on 127.0.0.2 and
+127.0.0.3, ports +4 and +5. Files in the state folder (default /var/lib/mpohost/bot<B>): dollgate_mirror.json
+(written by the bot's lobby proxy), doll_names.json (rename), dollgate_status.json (written every second when
+it changes). rename prints {"ok", "name", "warning"} or {"ok": false, "error"}; exit 1 when refused. A doll in
+the room that is renamed is made to leave by the bot's lobby proxy (it watches the same names file) and comes
+back under its new name at its next log-in. Standard library only.
+"""
+import argparse
+import asyncio
+import json
+import os
+import sys
+import time
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+for lib in (os.environ.get('MPOHOST_LIB', ''), os.path.join(HERE, '..'), '/opt/mpohost/lib'):
+    if lib and os.path.isfile(os.path.join(lib, 'hostnet', 'names.py')):
+        sys.path.insert(0, os.path.abspath(lib))
+        break
+
+from hostnet import dollgate as G  # noqa: E402
+from hostnet.names import Names    # noqa: E402
+
+
+def config(a):
+    log = None
+    if getattr(a, 'log', None):
+        f = open(a.log, 'a', buffering=1)
+        log = lambda line: f.write(line + '\n')  # noqa: E731
+    return G.Config(bot=a.bot, port_base=a.port_base, state_dir=a.state_dir,
+                    stun_ips=tuple(getattr(a, 'stun_ips', '127.0.0.2,127.0.0.3').split(',')),
+                    weapon_params=getattr(a, 'weapon_params', None),
+                    weapon_params_url=getattr(a, 'weapon_params_url', None), log=log,
+                    weapon_spare=getattr(a, 'weapon_params_spare', None), region=getattr(a, 'region', None),
+                    trace=getattr(a, 'trace', False), mirror=getattr(a, 'mirror', None),
+                    names=getattr(a, 'names', None), host_ip=getattr(a, 'host_ip', '127.0.0.1'),
+                    host_port=getattr(a, 'host_port', 0))
+
+
+def drop(cfg, n, wait_s=3.0):
+    """Ask the running gate to close doll n's lobby connection (a forced leave); it answers by removing the file."""
+    if not 1 <= n <= cfg.max_dolls:
+        print(json.dumps({'ok': False, 'doll': n, 'error': 'doll number 1 to %d' % cfg.max_dolls}))
+        return 1
+    path = G.drop_path(cfg, n)
+    try:
+        with open(path, 'w'):
+            pass
+    except OSError as e:
+        print(json.dumps({'ok': False, 'doll': n, 'error': 'state folder: %s' % e.strerror}))
+        return 1
+    end = time.monotonic() + wait_s
+    while time.monotonic() < end:
+        if not os.path.exists(path):
+            print(json.dumps({'ok': True, 'doll': n}))
+            return 0
+        time.sleep(0.05)
+    try:
+        os.unlink(path)
+    except OSError:
+        pass
+    print(json.dumps({'ok': False, 'doll': n, 'error': 'the doll gate does not answer'}))
+    return 1
+
+
+def main(argv):
+    p = argparse.ArgumentParser(prog='mpo-dollgate', description='the lobby of one bot\'s accountless dolls')
+    sub = p.add_subparsers(dest='cmd')
+    for name in ('serve', 'ini', 'names', 'rename', 'drop'):
+        s = sub.add_parser(name)
+        s.add_argument('--bot', type=int, default=1)
+        s.add_argument('--state-dir')
+        s.add_argument('--port-base', type=int)
+        s.add_argument('--names', help='names file (default <state-dir>/doll_names.json)')
+        if name == 'serve':
+            s.add_argument('--stun-ips', default='127.0.0.2,127.0.0.3')
+            s.add_argument('--mirror', help='mirror file (default <state-dir>/dollgate_mirror.json)')
+            s.add_argument('--weapon-params', help='weapon_params.bin to serve (tests: SaveMGO\'s weapon_params1.bin)')
+            s.add_argument('--weapon-params-url', help='SaveMGO web URL of text/weapon_params.bin ({region} allowed)')
+            s.add_argument('--weapon-params-spare', help='a copy that is used while the web gives none and none was kept')
+            s.add_argument('--region', choices=('us', 'eu', 'jp'), help='the dolls\' disc: its files are asked for before the first doll')
+            s.add_argument('--log', help='log file (default: stdout, the service journal)')
+            s.add_argument('--trace', action='store_true', help='one line per frame received (no payloads)')
+            s.add_argument('--host-ip', default='127.0.0.1',
+                           help='the address dolls are sent to for the host game, with its own UDP port ("": the '
+                                'mirror\'s public and private addresses)')
+            s.add_argument('--host-port', type=int, default=0,
+                           help='the UDP port the host\'s game is bound to (0: the one its connect info names, which is its save\'s UDP PORT NO.)')
+        if name == 'drop':
+            s.add_argument('n', type=int)
+        if name == 'rename':
+            s.add_argument('n', type=int)
+            s.add_argument('name')
+    a = p.parse_args(argv)
+    if not a.cmd:
+        p.print_help()
+        return 2
+    if not 1 <= a.bot <= 10:
+        p.error('--bot: 1 to 10')
+    cfg = config(a)
+    if a.cmd == 'ini':
+        sys.stdout.write(cfg.doll_ini())
+        return 0
+    if a.cmd == 'drop':
+        return drop(cfg, a.n)
+    names = Names(cfg.names)
+    if a.cmd == 'names':
+        print(json.dumps({str(n): names.get(n) for n in range(1, 17)}, indent=1))
+        return 0
+    if a.cmd == 'rename':
+        real = []
+        try:     # the real players' names the bot's proxy knows (its status), so a doll never takes one
+            st = json.load(open(os.path.join(cfg.state_dir, 'proxy', 'status.json')))
+            real = [v.get('name') for v in (st.get('real_players') or {}).values() if isinstance(v, dict)]
+        except (OSError, ValueError):
+            pass
+        ok, out, warn = names.set(a.n, a.name, real_names=real)
+        print(json.dumps({'ok': True, 'doll': a.n, 'name': out, 'warning': warn} if ok else
+                         {'ok': False, 'doll': a.n, 'error': out}))
+        return 0 if ok else 1
+    os.makedirs(cfg.state_dir, exist_ok=True)
+    try:
+        asyncio.run(G.serve(cfg))
+    except KeyboardInterrupt:
+        pass
+    except OSError as e:
+        print('mpo-dollgate: bot %d: a listener could not start (%s)' % (a.bot, e), file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main(sys.argv[1:]))

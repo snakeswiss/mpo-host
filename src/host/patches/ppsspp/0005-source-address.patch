@@ -1,0 +1,58 @@
+--- a/Core/HLE/sceNetInet.cpp
++++ b/Core/HLE/sceNetInet.cpp
+@@ -24,6 +24,15 @@
+ #include "Core/MemMapHelpers.h"
+ #include "Core/Util/PortManager.h"
+ #include "Core/Instance.h"
++
++// MPO Host (src/host/identity.cpp): the instance's own source address (network order; 0 = none). The game's UDP binds
++// with a port of their own and its TCP connections to loopback leave from it, so that every instance on one machine
++// shows its own IP to the others (several members sending from one IP confuse the game's P2P receive loop).
++uint32_t g_mpoHostSourceIp = 0;
++
++static bool IsLoopback(uint32_t ipNetworkOrder) {
++	return ((const uint8_t *)&ipNetworkOrder)[0] == 127;
++}
+ #ifdef __MINGW32__
+ #include <mswsock.h>
+ #endif
+@@ -209,6 +218,9 @@
+ 	memcpy(saddr.addr.sa_data, name->sa_data, sizeof(name->sa_data));
+ 	
+ 	int retval = getsockname(inetSock->sock, (sockaddr*)&saddr, (socklen_t*)&len);
++	// MPO Host: the source address is the host's business; the game sees the address it bound (0, or its own IP below).
++	if (retval >= 0 && g_mpoHostSourceIp && saddr.addr.sa_family == AF_INET && saddr.in.sin_addr.s_addr == g_mpoHostSourceIp)
++		saddr.in.sin_addr.s_addr = 0;
+ 	if (retval >= 0 && g_netOverride && g_netOverride->localName && saddr.addr.sa_family == AF_INET) {
+ 		uint32_t ip = saddr.in.sin_addr.s_addr;
+ 		uint16_t port = ntohs(saddr.in.sin_port);
+@@ -676,6 +688,11 @@
+ 		saddr.in.sin_addr.s_addr = ip;
+ 		saddr.in.sin_port = htons(port);
+ 	}
++	// MPO Host: a UDP port of the game's own (not 0, not SSDP's 1900) is bound on the instance's source address.
++	if (g_mpoHostSourceIp && inetSock->type == PSP_NET_INET_SOCK_DGRAM && saddr.addr.sa_family == AF_INET &&
++	    gameAddr.in.sin_port != 0 && ntohs(gameAddr.in.sin_port) != 1900) {
++		saddr.in.sin_addr.s_addr = g_mpoHostSourceIp;
++	}
+ 
+ 	INFO_LOG(Log::sceNet, "sceNetInetBind: Family = %s, Address = %s, Port = %d", inetSocketDomain2str(saddr.addr.sa_family).c_str(), ip2str(saddr.in.sin_addr).c_str(), ntohs(saddr.in.sin_port));
+ 	// Update socket debug metadata
+@@ -727,6 +744,17 @@
+ 		saddr.in.sin_addr.s_addr = ip;
+ 		saddr.in.sin_port = htons(port);
+ 	}
++	// MPO Host: a TCP connection to loopback (the local lobby, gate or proxy) leaves from the instance's source address,
++	// so the server sees the same IP as the game's UDP. Other destinations keep the system's choice (a loopback source
++	// cannot reach them).
++	if (g_mpoHostSourceIp && inetSock->type == PSP_NET_INET_SOCK_STREAM && saddr.addr.sa_family == AF_INET &&
++	    IsLoopback(saddr.in.sin_addr.s_addr)) {
++		SockAddrIN4 src{};
++		src.in.sin_family = AF_INET;
++		src.in.sin_addr.s_addr = g_mpoHostSourceIp;
++		if (bind(inetSock->sock, (struct sockaddr *)&src.in, sizeof(src.in)) < 0)
++			WARN_LOG(Log::sceNet, "mpohost: socket #%d: source address bind failed (errno %d)", socket, socket_errno);
++	}
+ 
+ 	// Enforcing real blocking-mode on games that use blocking-mode socket (as a temporary fix for UNO), since we don't simulate blocking-mode yet
+ 	if (!inetSock->nonblocking) {

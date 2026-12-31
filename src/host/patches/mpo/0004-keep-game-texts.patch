@@ -1,0 +1,39 @@
+--- a/src/nativeui/nativeui.h
++++ b/src/nativeui/nativeui.h
+@@ -74,6 +74,9 @@
+ // (nativeui_text.cpp). The hook is registered by mpo_nativeui_init when native UI is wanted.
+ void RegisterTextHooks();
+ void SetTextPatch(bool on);
++// The game keeps its own texts from the next Enable() on (MPO Host: nobody reads them there). Putting them in PC wording
++// searches all of user memory after every picture the game unpacks: 1 to 4 s of standstill in a match on a loaded server.
++void KeepGameTexts(bool keep);
+ int TextsPatched();
+ 
+ // Face button glyphs in the game's script text (nativeui_buttons.cpp, acceptance B8.4): the texts
+--- a/src/nativeui/nativeui.cpp
++++ b/src/nativeui/nativeui.cpp
+@@ -31,6 +31,7 @@
+ bool g_oskAnswer = false;
+ int g_oskAnswered = 0;
+ OskAnswerProvider g_oskProvider = nullptr;
++bool g_keepTexts = false;           // KeepGameTexts()
+ bool g_installed = false;
+ bool g_wanted = false;
+ // Save failures (SaveFailure): the reason, the dialog showing it, the text given to it.
+@@ -277,11 +278,15 @@
+ 	}
+ 	NativeDialog::SetTextHost(on && textHost);
+ 	NativeDialog::SetEnabled(on);
+-	SetTextPatch(on);
++	SetTextPatch(on && !g_keepTexts);
+ 	INFO_LOG(Log::sceUtility, "nativeui: native system dialogs %s%s, %d wording entries", on ? "on" : "off",
+ 		on && textHost ? " (text entry by the product)" : "", WordingEntries());
+ }
+ 
++void KeepGameTexts(bool keep) {
++	g_keepTexts = keep;
++}
++
+ void SetOskAnswerProvider(OskAnswerProvider provider) {
+ 	g_oskProvider = provider;
+ }

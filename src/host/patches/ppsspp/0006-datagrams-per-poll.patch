@@ -1,0 +1,83 @@
+--- a/Core/HLE/sceNetInet.cpp
++++ b/Core/HLE/sceNetInet.cpp
+@@ -1,5 +1,6 @@
+ #include <algorithm>
+ #include "Common/StringUtils.h"
++#include "Common/File/FileDescriptor.h"
+ #include "Common/Net/SocketCompat.h"
+ #include "Common/Data/Text/Parsers.h"
+ #include "Common/Serialize/Serializer.h"
+@@ -19,6 +20,7 @@
+ #include "Core/HLE/NetOverride.h"
+ #include "Core/MIPS/MIPS.h"
+ #include "Core/Config.h"
++#include "Core/CoreTiming.h"
+ #include "Core/System.h"
+ #include "Core/ELF/ParamSFO.h"
+ #include "Core/MemMapHelpers.h"
+@@ -42,6 +44,36 @@
+ 
+ static std::map<int, int> g_inetLastErrno;
+ 
++// MPO Host: how many bytes of waiting datagrams the game gets per poll of its UDP socket (0 = no limit, all it asks for).
++// After a standstill the game takes 16 datagrams in one go; its receive queue has 4096 bytes per connection, and a message that
++// no longer fits is confirmed all the same and lost for good (the project's notes). The rest waits for the next poll.
++int g_mpoHostRecvLimit = 0;
++uint32_t g_mpoHostRecvHeld = 0;	// polls cut short with a datagram still waiting
++
++static struct {
++	int socket;
++	int bytes;
++	u64 last;
++} s_mpoHostPoll{ -1, 0, 0 };
++
++// True: this poll has had its share and something still waits. A poll ends with "nothing there"; the calls of one poll follow each
++// other at 0.5 ms of the game's time (the delay below), so a longer gap is a new poll too.
++static bool MpoHostPollIsFull(int socket, InetSocket *inetSock) {
++	if (g_mpoHostRecvLimit <= 0 || inetSock->type != PSP_NET_INET_SOCK_DGRAM)
++		return false;
++	const u64 now = CoreTiming::GetGlobalTimeUs();
++	if (s_mpoHostPoll.socket != socket || now - s_mpoHostPoll.last > 4000) {
++		s_mpoHostPoll.socket = socket;
++		s_mpoHostPoll.bytes = 0;
++	}
++	s_mpoHostPoll.last = now;
++	if (s_mpoHostPoll.bytes < g_mpoHostRecvLimit || !fd_util::WaitUntilReady(inetSock->sock, 0.0))
++		return false;
++	s_mpoHostPoll.bytes = 0;
++	g_mpoHostRecvHeld++;
++	return true;
++}
++
+ // Functions should only call this on error, NOT on success.
+ // Returns a PSP errno (ERROR_INET_*), in case it's needed.
+ static int UpdateErrnoFromHost(int threadID, int hostErrno, const char *func) {
+@@ -917,12 +949,18 @@
+ 	SockAddrIN4 saddr{};
+ 	if (srclen)
+ 		*srclen = std::min((*srclen) > 0 ? *srclen : 0, static_cast<socklen_t>(sizeof(saddr)));
++	if (MpoHostPollIsFull(socket, inetSock)) {
++		UpdateErrnoFromHost(__KernelGetCurThread(), EAGAIN, __FUNCTION__);
++		return hleDelayResult(hleLogDebug(Log::sceNet, -1, "EAGAIN"), "workaround until blocking-socket", 500);
++	}
+ 	int flgs = flags & ~PSP_NET_INET_MSG_DONTWAIT; // removing non-POSIX flag, which is an alternative way to use non-blocking mode
+ 	flgs = convertMSGFlagsPSP2Host(flgs);
+ 	int retval = recvfrom(inetSock->sock, (char*)Memory::GetPointerOrException(bufferPtr), len, flgs | MSG_NOSIGNAL, (struct sockaddr*)&saddr.addr, srclen);
+ 	if (retval < 0) {
+ 		if (UpdateErrnoFromHost(__KernelGetCurThread(), socket_errno, __FUNCTION__) == ERROR_INET_EAGAIN) {
+ 			retval = hleLogDebug(Log::sceNet, retval, "EAGAIN");
++			if (s_mpoHostPoll.socket == socket)
++				s_mpoHostPoll.bytes = 0;
+ 		} else {
+ 			retval = hleLogError(Log::sceNet, retval);
+ 		}
+@@ -930,6 +968,9 @@
+ 		return hleDelayResult(retval, "workaround until blocking-socket", 500);
+ 	}
+ 
++	if (s_mpoHostPoll.socket == socket)
++		s_mpoHostPoll.bytes += retval;
++
+ 	if (src) {
+ 		src->sa_family = saddr.addr.sa_family;
+ 		memcpy(src->sa_data, saddr.addr.sa_data, sizeof(src->sa_data));

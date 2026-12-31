@@ -42,9 +42,7 @@ for k in re.findall(r"\bmsg ((?:i[a-z]|mgo1)_[a-z_0-9]+)", read("host/install.sh
     keys.setdefault(k, "install.sh")
 for k in re.findall(r"MISS\+=\(([a-z]+)\)", read("host/install.sh")):     # what @ie_parts names
     keys.setdefault("part_" + k, "install.sh")
-    if k != "disc":
-        keys.setdefault("lack_" + k, "install.sh")                                  # and what @iw_parts says of it
-BUILD = "tools/build/build_host.sh"           # (private part)
+BUILD = "tools/build/build_host.sh"
 for k in re.findall(r"(?m)^\s*step ([a-z]+)", read(BUILD) if os.path.isfile(os.path.join(REPO, BUILD)) else ""):
     if k != "done":
         keys.setdefault("mb_" + k, "build_host.sh")

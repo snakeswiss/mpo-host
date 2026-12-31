@@ -1,0 +1,89 @@
+--- a/src/nativeui/nativeui.h
++++ b/src/nativeui/nativeui.h
+@@ -50,6 +50,21 @@
+ 	int serial = 0;
+ };
+ bool KeyboardField(KeyboardFieldInfo *out);
++
++// An embedding program (MPO Host's host-only build, src/host/keyboard.cpp) may answer each on-screen keyboard itself,
++// field by field, from what the game shows and the game's field record; MPO_NATIVEUI_OSK's one text stays the answer
++// for every field it leaves (return false). Emulation thread, once per keyboard.
++struct OskQuestion {
++	int serial = 0;               // the dialog's serial
++	std::string desc;             // the game's title of the field (its language)
++	std::string initial;          // the text the field holds when the keyboard opens
++	int maxLength = 0;
++	uint32_t inputType = 0;
++	int language = 0;
++	KeyboardFieldInfo field;      // the game's field record; valid only when its maximum is this keyboard's
++};
++using OskAnswerProvider = bool (*)(const OskQuestion &question, std::string *text);
++void SetOskAnswerProvider(OskAnswerProvider provider);
+ // Characters a field of that mode keeps on that disc (upper case; the game turns lower case into
+ // upper case itself).
+ std::u32string FieldCharacters(int mode, const std::string &disc);
+--- a/src/nativeui/nativeui.cpp
++++ b/src/nativeui/nativeui.cpp
+@@ -30,6 +30,7 @@
+ std::string g_oskText;
+ bool g_oskAnswer = false;
+ int g_oskAnswered = 0;
++OskAnswerProvider g_oskProvider = nullptr;
+ bool g_installed = false;
+ bool g_wanted = false;
+ // Save failures (SaveFailure): the reason, the dialog showing it, the text given to it.
+@@ -149,10 +150,30 @@
+ 			fflush(g_log);
+ 		}
+ 	}
+-	// Headless: the text typed for the keyboard, once per dialog.
+-	if (g_oskAnswer && f.type == UtilityDialogType::OSK && f.serial != 0 && f.serial != g_oskAnswered) {
+-		g_oskAnswered = f.serial;
+-		NativeDialog::Post(f.serial, NativeDialogInput::Text, -1, g_oskText);
++	// Headless: the text typed for the keyboard, once per dialog: the embedding program's answer for this field, else
++	// MPO_NATIVEUI_OSK's text.
++	if ((g_oskAnswer || g_oskProvider) && f.type == UtilityDialogType::OSK && f.serial != 0 && f.serial != g_oskAnswered) {
++		std::string text;
++		bool have = false;
++		if (g_oskProvider) {
++			OskQuestion q;
++			q.serial = f.serial;
++			q.desc = f.oskDesc;
++			q.initial = f.oskText;
++			q.maxLength = f.oskMaxLength;
++			q.inputType = f.oskInputType;
++			q.language = f.oskLanguage;
++			if (!KeyboardField(&q.field) || q.field.maxLength != f.oskMaxLength)
++				q.field.valid = false;
++			have = g_oskProvider(q, &text);
++		}
++		if (!have && g_oskAnswer) {
++			text = g_oskText;
++			have = true;
++		}
++		g_oskAnswered = f.serial;     // asked once per keyboard: a field nobody answers stays open, as without the switch
++		if (have)
++			NativeDialog::Post(f.serial, NativeDialogInput::Text, -1, text);
+ 	}
+ }
+ 
+@@ -261,6 +282,10 @@
+ 		on && textHost ? " (text entry by the product)" : "", WordingEntries());
+ }
+ 
++void SetOskAnswerProvider(OskAnswerProvider provider) {
++	g_oskProvider = provider;
++}
++
+ }  // namespace nativeui
+ 
+ void mpo_nativeui_init() {
+@@ -281,7 +306,7 @@
+ 	nativeui::g_oskText = osk ? osk : "";
+ 	nativeui::g_oskAnswered = 0;
+ 	if (on && *on && *on != '0') {
+-		nativeui::Enable(true, osk != nullptr);
++		nativeui::Enable(true, osk != nullptr || nativeui::g_oskProvider != nullptr);
+ 	}
+ 	// Hooks are matched when a module loads: registered before the first boot's modules.
+ 	if (nativeui::g_wanted) {

@@ -6,7 +6,7 @@ MPO Host keeps a game of METAL GEAR SOLID: PORTABLE OPS (MPO) or PORTABLE OPS PL
 from a Linux server you rent. Bots, the **dolls**, fill the empty seats and play by the same rules as real players. A
 desktop program sets it all up: fill in one page, press GO.
 
-**Download:** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz) (build 1.00 beta 3q, 31 December 2026; [all versions](https://github.com/snakeswiss/mpo-host/releases)). This is the public version: see [What is public](#what-is-public).
+**Download:** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz) (build 1.00 beta 3r, 31 December 2026; [all versions](https://github.com/snakeswiss/mpo-host/releases)). With it, your own disc and a rented server you can open your own rooms with dolls.
 
 ![A doll hunts, aims and takes a headshot on WESTERN WILDERNESS](docs/img/play/headshot.gif)
 
@@ -46,19 +46,13 @@ languages.
 | ![A doll plays NAKED SNAKE](docs/img/play/snake.gif) | ![A doll plays GENE](docs/img/play/gene.gif) |
 | NAKED SNAKE on the hunt | GENE rolls out of cover |
 
-## What is public
+## The source
 
-This repository holds the desktop program, the dolls' brain, their navigation and the server's scripts. MPO Host also has a
-**private part** that is not published: the lobby side and the host program's source. The code of SaveMGO's servers and of its
-plugin is not here either.
+This repository holds everything a host needs: the desktop program, the dolls' brain and navigation, the server's scripts and
+the source of the host program (`engine/`, on PPSSPP), which your server builds with your own disc.
 
-| | Public version | Complete version |
-|---|---|---|
-| Look after a server on which MPO Host is already installed | yes | yes |
-| Install a new host | no, the program says so before anything is sent | yes |
-| Read and change the program, the brain and the navigation | yes | yes |
-
-The rest of this page describes the complete version.
+Three small parts come compiled instead of as source ([`prebuilt/`](prebuilt/README.md)): the lobby side, the save code and
+what loads SaveMGO's custom maps. The code of SaveMGO's servers and of its plugin is not here.
 
 ## Requirements
 
@@ -73,8 +67,8 @@ The rest of this page describes the complete version.
 
 1. Rent a server: x86-64, **Ubuntu 24.04**, root access, 2 cores and 4 GB of memory or more, 10 GB of free disk, a public
    IPv4, UDP 5730 to 5733 open. You get an address and a password.
-2. Unzip the whole folder of MPO Host's complete version, for Windows or Linux, and
-   start `MPO Host.exe` (Windows) or `MPO-Host` (Linux). It opens on QUICK SETUP.
+2. Download MPO Host for Windows or Linux, unzip the whole folder and start `MPO Host.exe` (Windows) or `MPO-Host` (Linux).
+   It opens on QUICK SETUP.
 3. Fill in the page and press **GO**: the server's address and password, the host's SaveMGO account, your disc image and
    your save.
 
@@ -106,7 +100,8 @@ To try it among friends first, give the room a password on that page. Once the r
 - Rooms are **unranked** by default: no statistics leave the server. A ranked Real Combat room is your choice; then only the
   real players' results count.
 - If the room is lost or the server restarts, the host comes back by itself.
-- SaveMGO's custom maps (MPO+) are fetched by the server itself when one is in your map list.
+- Every map can be in your list: the ones on your disc and, on MPO+, SaveMGO's custom maps (TANKER DECK, HELIPORT, GROZNYJ GRAD
+  and the others), which the server fetches by itself. The dolls find their way on all of them.
 
 ## Which server to rent
 
@@ -161,11 +156,11 @@ The whole guide, from renting a server to playing, comes with the program: [`REA
 
 ## Building
 
-With the complete version there is nothing to build: QUICK SETUP builds the host on your server. To build the program yourself on Ubuntu 24.04:
+There is nothing to build by hand: QUICK SETUP builds the host on your server. To build the program yourself on Ubuntu 24.04:
 
 ```bash
 git clone https://github.com/snakeswiss/mpo-host.git && cd mpo-host
-bash host/make_package.sh --public --out out/server --label source    # the server package, without the private part
+bash host/make_package.sh --public --out out/server --label source    # the server package
 SERVER_PKG=$PWD/out/server bash panel/build_linux.sh                  # the Linux program
 SERVER_PKG=$PWD/out/server bash panel/build.sh                        # the Windows program (needs g++-mingw-w64-x86-64)
 ```

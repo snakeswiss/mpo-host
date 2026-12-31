@@ -112,10 +112,10 @@ for d in "${DISCS[@]+"${DISCS[@]}"}"; do
     case "$d" in */mpohost-install/discs/*) ln "$d" "$VAR/discs/$id.iso.new" 2>/dev/null || cp "$d" "$VAR/discs/$id.iso.new" ;; *) cp "$d" "$VAR/discs/$id.iso.new" ;; esac
     mv -f "$VAR/discs/$id.iso.new" "$VAR/discs/$id.iso"
 done
-# the program can be built here only from a package carrying build_host.sh and the host program's source (a private part,
-# make_package.sh --mpo-src); without both, a program already installed is kept, else the hosts wait for one (iw_program)
+# the program is built here, from a package carrying build_host.sh and the engine's source (build/engine); without both, a program
+# already installed is kept, else the hosts wait for one (iw_program)
 CAN_BUILD=0
-if [ -f "$SRC/build/build_host.sh" ] && ls -d "$SRC"/build/mpo-pc-src-* >/dev/null 2>&1; then CAN_BUILD=1; fi
+if [ -f "$SRC/build/build_host.sh" ] && [ -f "$SRC/build/engine/SOURCE-MANIFEST.txt" ]; then CAN_BUILD=1; fi
 [ "${MPOHOST_BUILD:-1}" = 0 ] && CAN_BUILD=0      # tests only: the program comes from elsewhere
 if [ -z "$PROG" ] && [ "$CAN_BUILD" = 1 ]; then
     DISC=$(ls "$VAR"/discs/*.iso 2>/dev/null | head -n 1 || true)
@@ -123,7 +123,7 @@ fi
 if [ -z "$PROG" ] && [ "$CAN_BUILD" = 1 ] && [ -z "${DISC:-}" ]; then
     msg iw_build_later "install: no disc image yet: the host program is built at the next install.sh --disc <image.iso>"
 elif [ -z "$PROG" ] && [ "$CAN_BUILD" = 1 ]; then
-    # build/build_host.sh (BUILD's, the project's notes): every disc image of the owner, the host program's source and the overlay
+    # build/build_host.sh (BUILD's, the project's notes): every disc image of the owner, the engine's source and the overlay
     # carried in build/; its @mh_ marks go to the program, its whole log to <work>/logs/build_host.log
     msg is_build "== building the host program from your discs (the project's notes; log: $OPT/build/logs/build_host.log)"
     BD=(); for d in "$VAR"/discs/*.iso; do BD+=(--disc "$d"); done
@@ -210,18 +210,11 @@ fi
 
 msg is_scripts "== the scripts"
 for f in mpohost.sh mpodoll.sh mpohost-run mpohost-agent mpodoll-manager mpolog mpohostctl mpo-dollgate mgo1.sh; do
-    [ -f "$SRC/$f" ] || continue          # (mpo-dollgate: private part)
     install -m 0755 "$SRC/$f" "$OPT/$f.new" && mv -f "$OPT/$f.new" "$OPT/$f"
 done
 for f in server.env.example bot.env.example doll.env.example game.ini.example README.md; do install -m 0644 "$SRC/$f" "$OPT/$f"; done
 for d in mpohostlib py; do
     rm -rf "$OPT/$d.new"; cp -r "$SRC/$d" "$OPT/$d.new"
-    # a public package over a complete one: the private part already on this server stays
-    if [ "$d" = py ] && [ -d "$OPT/py" ] && [ "$(cat "$SRC/KIND" 2>/dev/null)" = public ]; then
-        for f in $(cd "$OPT/py" && ls hostnet/*.py tools/units/*.py 2>/dev/null); do
-            [ -e "$OPT/py.new/$f" ] || cp -p "$OPT/py/$f" "$OPT/py.new/$f"
-        done
-    fi
     rm -rf "$OPT/$d"; mv "$OPT/$d.new" "$OPT/$d"
 done
 find "$OPT" -name '__pycache__' -prune -exec rm -rf {} + 2>/dev/null || true
@@ -239,11 +232,16 @@ if [ -f "$SRC/private/weapon_params.bin" ]; then      # SaveMGO's weapon values 
     install -d -m 0750 "$OPT/private"; install -m 0640 "$SRC/private/weapon_params.bin" "$OPT/private/"
     [ -z "$ROOT" ] && chgrp -R mpohost "$OPT/private"
 fi
-# what the lobby proxy and the doll gate need of the owner's disc (private part)
-if [ -f "$OPT/py/hostnet/lobbykeys.py" ] && { [ ! -s "$OPT/private/mpo_cipher_table.inc" ] || [ ! -s "$OPT/private/mpo_lobby_keys" ]; }; then
+# the lobby side and the save code are compiled, one file for each Python version: is this server's among them?
+if [ -f "$SRC/py/hostnet/run.py" ] && ! (cd "$OPT/py" && python3 -B -c 'import hostnet.wire, hostnet.lobbyfilter') >>"$LOG/build.log" 2>&1; then
+    PV=$(python3 -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+    msg ie_python_lobby "install: the lobby part does not run on this server's Python $PV: it comes for Python 3.10 to 3.13 (Ubuntu 22.04 and 24.04, Debian 12 and 13)" "$PV"; exit 1
+fi
+# what the lobby proxy and the doll gate need of the owner's disc
+if [ ! -s "$OPT/private/mpo_cipher_table.inc" ] || [ ! -s "$OPT/private/mpo_lobby_keys" ]; then
     install -d -m 0750 "$OPT/private"
     for d in "$VAR"/discs/*.iso; do
-        [ -f "$d" ] && python3 -B "$OPT/py/hostnet/lobbykeys.py" --disc "$d" --out "$OPT/private" >>"$LOG/build.log" 2>&1 && break
+        [ -f "$d" ] && (cd "$OPT/py" && python3 -B -m hostnet.run lobbykeys --disc "$d" --out "$OPT/private") >>"$LOG/build.log" 2>&1 && break
     done
     for f in mpo_cipher_table.inc mpo_lobby_keys; do [ -f "$OPT/private/$f" ] && chmod 0640 "$OPT/private/$f"; done
     [ -z "$ROOT" ] && chgrp -R mpohost "$OPT/private"
@@ -265,13 +263,15 @@ if [ -d "$SRC/private/nav/stages" ] && [ "$NAV_KEEP" = 0 ]; then          # the 
     rm -rf "$VAR/nav/stages"; mv "$VAR/nav/stages.new" "$VAR/nav/stages"
 fi
 # the stock stages' own files (stage.geom, scenerio.gcx) from the owner's disc images: the package carries none
-# (tools/nav/extract.py --disc reads the online stage folders of the image, with 7z or tools/nav/iso9660.py; the project's
-# map readers, from the package's build/mpo-pc-src-* or the program's build tree); only into the stages the meshes are
-# made for, never over a file already there (MPOHOST_NAV_AGAIN=1: each disc read again, its files written over).
+# (tools/nav/extract.py --disc reads the online stage folders of the image, with 7z or tools/nav/iso9660.py and the engine's
+# map readers, build/engine/tools); never over a file already there (MPOHOST_NAV_AGAIN=1: each disc read again, its files
+# written over). Without meshes in the package (the public one) they are made here from the same files, about 5 s a map.
 # The custom stages' files that are a disc's own (from_disc.tsv, make_package.sh) are copied from the files read
 # when their SHA-256 matches. Each disc is read once a package (nav/discs_read/<DISC> holds the package's VERSION).
-NAVSRC=$(ls -d "$SRC"/build/mpo-pc-src-* 2>/dev/null | head -n 1 || true)
-[ -n "$NAVSRC" ] || NAVSRC="$OPT/build/mpo"
+NAVSRC=$SRC/build/engine
+[ -d "$NAVSRC/tools/mapaudit" ] || NAVSRC="$OPT/build/mpo"
+NAV_MAKE=0
+if [ ! -d "$SRC/private/nav/stages" ] && [ "$NAV_KEEP" = 0 ] && [ -x "$OPT/bin/mpo_navtool" ]; then NAV_MAKE=1; install -d -m 0755 "$VAR/nav/stages"; fi
 FD=$VAR/nav/stages/from_disc.tsv
 if [ -d "$VAR/nav/stages" ] && [ -f "$OPT/py/tools/nav/extract.py" ] && ls "$VAR"/discs/*.iso >/dev/null 2>&1; then
     install -d -m 0755 "$VAR/nav/discs_read"
@@ -279,7 +279,7 @@ if [ -d "$VAR/nav/stages" ] && [ -f "$OPT/py/tools/nav/extract.py" ] && ls "$VAR
     for iso in "$VAR"/discs/*.iso; do
         id=$(basename "$iso" .iso)
         case "$id" in ULUS10290|ULES01003|ULJM05261) set=mpop ;; ULES00645) set=mpo_eu ;; ULUS10202|ULJM05193) set=mpo_us ;; *) continue ;; esac
-        [ -d "$VAR/nav/stages/$set" ] || continue
+        [ -d "$VAR/nav/stages/$set" ] || [ "$NAV_MAKE" = 1 ] || continue
         if [ "$(cat "$VAR/nav/discs_read/$id" 2>/dev/null)" = "$PKGV" ] && [ "${MPOHOST_NAV_AGAIN:-0}" != 1 ]; then
             continue                                     # read at an earlier install of this package
         fi
@@ -298,7 +298,10 @@ if [ -d "$VAR/nav/stages" ] && [ -f "$OPT/py/tools/nav/extract.py" ] && ls "$VAR
         for d in "$tmp/stages/$set"/*/; do
             [ -f "$d/stage.geom" ] || continue
             t="$VAR/nav/stages/$set/$(basename "$d")"
-            [ -d "$t" ] || continue
+            if [ ! -d "$t" ]; then
+                [ "$NAV_MAKE" = 1 ] || continue
+                mkdir -p "$t"; cp "$d/source.json" "$t/"
+            fi
             for g in "$d"/stage.geom "$d"/scenerio.gcx*; do
                 [ -f "$g" ] || continue
                 if [ ! -e "$t/$(basename "$g")" ] || [ "${MPOHOST_NAV_AGAIN:-0}" = 1 ]; then cp "$g" "$t/"; fi
@@ -318,6 +321,29 @@ if [ -d "$VAR/nav/stages" ] && [ -f "$OPT/py/tools/nav/extract.py" ] && ls "$VAR
         echo "$PKGV" > "$VAR/nav/discs_read/$id"
         msg is_nav_disc "== the stock stages of $id read from your disc: $n" "$id" "$n"
     done
+fi
+# the meshes of the maps this package has none for: by the tool's rules (their number in stages/mesh_rules), again when those changed
+if [ "$NAV_MAKE" = 1 ] && [ -d "$NAVSRC/tools/mapaudit" ]; then
+    RULES=$("$OPT/bin/mpo_navtool" version 2>/dev/null || echo 0)
+    [ "$(cat "$VAR/nav/stages/mesh_rules" 2>/dev/null)" = "$RULES" ] || find "$VAR/nav/stages" -mindepth 3 -maxdepth 3 -name navmesh.bin -delete
+    MK=(); for d in "$VAR"/nav/stages/*/*/; do
+        [ -f "$d/stage.geom" ] && [ -f "$d/scenerio.gcx" ] && [ ! -f "$d/navmesh.bin" ] || continue
+        d=${d%/}; MK+=("$(basename "$(dirname "$d")")/$(basename "$d")")
+    done
+    if [ ${#MK[@]} -gt 0 ]; then
+        msg is_nav_make "== the ways of ${#MK[@]} maps for the dolls, made from your disc (some minutes)" "${#MK[@]}"
+        export NAV_WORK=$VAR/nav NAV_STOCK=/nonexistent NAV_CUSTOM=/nonexistent NAV_SMGO_TREE=/nonexistent MPO_PC_SRC=$NAVSRC
+        for t in spawns objects; do nice -n 15 python3 -I "$OPT/py/tools/nav/$t.py" "${MK[@]}" >> "$LOG/nav_extract.log" 2>&1 || true; done
+        # shellcheck disable=SC2016
+        printf '%s\n' "${MK[@]}" | nice -n 15 xargs -P "$(nproc)" -I{} sh -c '"$1" build "$2/stages/$3" >/dev/null 2>&1 || rm -f "$2/stages/$3/navmesh.bin"' x "$OPT/bin/mpo_navtool" "$VAR/nav" {} || true
+        unset NAV_WORK NAV_STOCK NAV_CUSTOM NAV_SMGO_TREE MPO_PC_SRC
+        n=0; for k in "${MK[@]}"; do if [ -f "$VAR/nav/stages/$k/navmesh.bin" ]; then n=$((n + 1)); fi; done
+        find "$VAR/nav/stages" -mindepth 3 -maxdepth 3 \( -name '*.obj' -o -name sky.tsv -o -name paths.tsv -o -name report.json \) -delete
+        echo "$RULES" > "$VAR/nav/stages/mesh_rules"
+        echo "$(date -u +%FT%TZ) meshes made here: $n of ${#MK[@]}" >> "$LOG/nav_extract.log"
+        [ "$n" = "${#MK[@]}" ] || msg iw_nav_make "install: the ways of $((${#MK[@]} - n)) maps could not be made (see $LOG/nav_extract.log): the dolls walk there without them" "$((${#MK[@]} - n))"
+    fi
+    python3 -B "$OPT/py/brain/meshlist.py" "$VAR/nav/stages" >/dev/null 2>>"$LOG/nav_extract.log" || true
 fi
 # the doors, gates and trucks the scripts place, from the same files of the owner's disc (tools/nav/objects.py: some seconds)
 if [ -d "$VAR/nav/stages" ] && [ -f "$OPT/py/tools/nav/objects.py" ] && [ -d "$NAVSRC/tools/mapaudit" ]; then
@@ -345,12 +371,6 @@ if [ -s "$FD" ]; then
     if [ "$missg" -gt 0 ]; then
         msg iw_nav_custom "install: $missg custom stages use a stock stage's geometry from a disc not given: their dolls walk without their maps" "$missg"
     fi
-fi
-if [ -f "$SRC/private/records.py" ]; then          # tools/units' record code (the dolls' saves, HOSTOPS.md 4.2)
-    install -m 0640 "$SRC/private/records.py" "$OPT/py/tools/units/records.py"
-    [ -z "$ROOT" ] && chgrp mpohost "$OPT/py/tools/units/records.py"
-elif [ ! -f "$OPT/py/tools/units/records.py" ]; then
-    msg iw_units "install: no tools/units/records.py (private part): the dolls play the host's save, not their own units"
 fi
 for f in mpohost-agent mpohostctl mpodoll-manager mpolog; do ln -sfn "$OPT/$f" "$BIN/$f"; done
 # the host program with this server's MAC (a prefix drawn once: locally administered, unicast; the project's notes)
@@ -540,27 +560,23 @@ if [ "$PROG" = mpo-host ] && [ -f "$PROBE" ] && [ -f "$OPT/py/tools/units/record
         [ -s "$f" ] || msg iw_characters "install: the unique characters of $id could not be read ($LOG/build.log): no doll plays one" "$id"
     done
 fi
-# is everything on the server that a host and its dolls need, from this package or from an earlier one? The owner's package brings all of
-# it: a part missing then ends the install with an error that names it. A public one lacks the private parts: it ends well and says
-# what this server cannot do. One for tests (or MPOHOST_TEST_PARTS=1) is not looked at.
+# is everything on the server that a host and its dolls need, from this package or from an earlier one? A part missing ends
+# the install with an error that names it. A package for tests (or MPOHOST_TEST_PARTS=1) is not looked at.
 KIND=$(cat "$SRC/KIND" 2>/dev/null || true); [ -z "${MPOHOST_TEST_PARTS:-}" ] || KIND=test
 MISS=()
 { [ -x "$OPT/bin/mpo-host" ] || [ -x "$OPT/bin/mpo-test" ]; } || { if [ "$CAN_BUILD" = 1 ]; then MISS+=(disc); else MISS+=(program); fi; }
 { [ -f "$OPT/private/mpo_cipher_table.inc" ] && [ -f "$OPT/private/mpo_lobby_keys" ]; } || MISS+=(cipher)
-[ -f "$OPT/py/tools/units/records.py" ] || MISS+=(records)
+(cd "$OPT/py/tools/units" 2>/dev/null && python3 -B -c 'import records') >/dev/null 2>&1 || MISS+=(records)
 ls "$VAR"/nav/stages/*/*/navmesh.bin >/dev/null 2>&1 || MISS+=(meshes)
 [ -x "$OPT/bin/navserve" ] || MISS+=(navserve)
 if [ ${#MISS[@]} -gt 0 ] && [ "$KIND" != test ]; then
     what=""; for m in "${MISS[@]}"; do case "$m" in
         disc) t="a disc image (install.sh --disc <image.iso>): the host program is built from it" ;;
         program) t="the host program or its source" ;; cipher) t="the lobby's keys" ;;
-        records) t="the soldier records' code (records.py)" ;; meshes) t="the stages' meshes" ;; navserve) t="navserve (g++ could not build it)" ;;
+        records) t="the soldier records' code" ;; meshes) t="the stages' meshes" ;; navserve) t="navserve (g++ could not build it)" ;;
     esac; what="$what${what:+; }$t"; done
     L=$(IFS=,; echo "${MISS[*]}")
-    if [ "$KIND" != public ] || [ "${MISS[0]}" = disc ]; then       # (a disc the owner can always give)
-        msg ie_parts "install: not finished, a host cannot start here yet. Missing: $what" "$L"; exit 1
-    fi
-    msg iw_parts "install: this package has no private parts; on this server is still missing: $what" "$L"
+    msg ie_parts "install: not finished, a host cannot start here yet. Missing: $what" "$L"; exit 1
 fi
 for e in "$ETC"/bot*.env; do
     [ -f "$e" ] || continue

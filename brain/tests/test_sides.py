@@ -153,7 +153,7 @@ def test_real_combat_not_with_a_unique_character_nor_the_last_soldier_nor_withou
 def test_every_unique_character_is_known_by_name():
     sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', 'tools', 'units'))
     from brain.sides import CHARACTERS
-    C = pytest.importorskip('characters', reason='needs tools/units/records.py (private part)', exc_type=ImportError)
+    C = pytest.importorskip('characters', reason='needs the soldier records of tools/units', exc_type=ImportError)
     for n in list(C.SHORT_NAMES.values()) + list(C.MPO_NAMES.values()):
         assert set(n.split()) & set(CHARACTERS), n
 

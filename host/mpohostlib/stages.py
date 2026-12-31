@@ -90,6 +90,12 @@ def nav_stages(srv):
 
 # ---- what is wanted ------------------------------------------------------------------------------------------------------
 
+def part():
+    """Whether this server's game program can load custom maps: a build without that part says so (BUILD_INFO.txt custom_maps: 0)."""
+    info = read_text(os.path.join(P.HOME, "bin", "BUILD_INFO.txt"), "") or ""
+    return not re.search(r"^custom_maps: 0\s*$", info, re.M)
+
+
 def custom_of(rotation):
     """The folders of the custom maps in a rotation [[rule, map id], ...], each once, in its order."""
     out = []
@@ -414,7 +420,7 @@ def fetch(srv, disc, stages, say=quiet, force=False, limit_s=None):
     asked: too early, or a pause after an error), own, off (nowhere to ask), refused, unreachable, late (time is up, the rest at the next
     start), none (no custom map wanted, or an MPO disc). dir is "" when no map is complete."""
     region = REGION.get(disc, "")
-    if not stages or not region:
+    if not stages or not region or not part():
         return {"dir": "", "name": "", "state": "none", "why": "", "bytes": 0}
     limit = SHORT_S if limit_s is None else limit_s
     with lock(limit) as mine:
@@ -814,14 +820,17 @@ def meshes(srv, disc, folder, stages, say=quiet):
 
 
 def unusable(folder, disc, rotation, srv, say=quiet, build=True):  # noqa: A002
-    """{map id: reason} of the custom maps of a rotation this host cannot play: not_listed, incomplete, no_mesh, no_set. folder: the set
+    """{map id: reason} of the custom maps of a rotation this host cannot play: not_listed, incomplete, no_mesh, no_set, no_part. folder: the set
     (fetch's dir). Missing meshes are made here first, in BUILD_S for all of them together: what does not fit in is left to later().
     Only when there is nothing else to play the first one gets the time it needs. Each map left out is said once."""
     out, todo, ready = {}, [], any(m not in {c["id"] for c in CUSTOM.values()} for _, m in rotation)
     info = (read_json(os.path.join(folder, "set.json"), {}) or {}) if folder else {}
+    can = part()
     for m in custom_of(rotation):
         d = os.path.join(folder, "savempo", "files", "stage", m) if folder else ""
-        if not d or not os.path.isdir(d):
+        if not can:
+            out[m] = "no_part"
+        elif not d or not os.path.isdir(d):
             out[m] = (info.get("left") or {}).get(m) or "no_set"
         elif mesh(srv, disc, m, d, say, False)[0]:
             ready = True
@@ -845,4 +854,4 @@ def unusable(folder, disc, rotation, srv, say=quiet, build=True):  # noqa: A002
 
 
 WORDS = {"not_listed": "SaveMGO does not have it", "incomplete": "not all of its files are here", "no_set": "its files are not here",
-         "no_mesh": "the dolls have no way through this version of it"}
+         "no_mesh": "the dolls have no way through this version of it", "no_part": "this server's game program plays the disc's maps only"}

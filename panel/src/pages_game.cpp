@@ -203,7 +203,10 @@ void App::GameRotation() {
     Gap(4);
     Section(TF("l_round_n", rotPick_ + 1).c_str());
     auto& cur = rot[rotPick_];
-    const std::vector<int> rules = GameRuleIds(game), maps = GameMapIds(game);
+    const std::vector<int> rules = GameRuleIds(game);
+    std::vector<int> maps = GameMapIds(game);
+    const bool noMaps = game == GAME_PLUS && !CustomMaps();      // only the disc's own maps are offered, and a custom one kept from before is said below
+    if (noMaps) maps.erase(std::remove_if(maps.begin(), maps.end(), [](int id) { const GameMap* m = FindMap(id); return m && m->custom; }), maps.end());
     if (const int d = ValueRow("rrule", T("c_rule"), RuleName(cur.first, game).c_str(), T("c_rule"), T("h_rule_pick"))) {
         int k = (int)(std::find(rules.begin(), rules.end(), cur.first) - rules.begin());
         k = (k + d + (int)rules.size()) % (int)rules.size();
@@ -235,7 +238,8 @@ void App::GameRotation() {
     if (Button("rup", T("b_up"), T("b_up"), T("h_move_round"), rotPick_ > 0)) { std::swap(rot[rotPick_], rot[rotPick_ - 1]); --rotPick_; }
     SameLineFit(ButtonWidth(T("b_down")));
     if (Button("rdown", T("b_down"), T("b_down"), T("h_move_round"), rotPick_ + 1 < (int)rot.size())) { std::swap(rot[rotPick_], rot[rotPick_ + 1]); ++rotPick_; }
-    if (game == GAME_PLUS) Para(T("p_custom_maps"));
+    if (noMaps) Para(T("p_no_maps"), std::any_of(rot.begin(), rot.end(), [](const std::pair<int, int>& r) { const GameMap* m = FindMap(r.second); return m && m->custom; }) ? kWarnInk : kSubtitle);
+    else if (game == GAME_PLUS) Para(T("p_custom_maps"));
     else Para(T("p_custom_maps_mpo"));
 }
 

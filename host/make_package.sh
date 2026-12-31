@@ -1,31 +1,29 @@
 #!/bin/bash
-# The server package of MPO Host (the project's notes): a folder with install.sh and everything it installs, made from
-# this repository.
-#   bash host/make_package.sh --out DIR --owner --mpo-src FOLDER [--nav-stages DIR] [--label TEXT]
-#       the complete package, with MPO Host's private part (not in the public repository). It is never published.
-#   bash host/make_package.sh --out DIR --public [...]     without the private part: what a release holds. install.sh ends well and says
-#       what this server cannot do; over a complete installation it keeps the private part
-#   bash host/make_package.sh --out DIR --test [...]       for tests with stand-ins: install.sh does not look
-# Without one of the three words a package that lacks a part is refused. Single parts: --program PATH (mpo-host, or mpo-test with
-# its lib/), --navserve PATH, --cipher FILE (for tests
-# without a disc), --mpo-src (folder or mpo-pc-src-*.tar.xz / .zip),
-# --weapon-params FILE (SaveMGO's text/weapon_params.bin, the dolls' spare), --plausible FILE, --units-records FILE, --nav-stages DIR.
-# In no package: disc data, generated game code, saves. Nor in the owner's: a built program, plausible.json (it stems from saves).
+# The server package of MPO Host: a folder with install.sh and everything it installs, made from this repository.
+#   bash host/make_package.sh --out DIR --public [--label TEXT]     the package of a release: the engine's source (the server builds the
+#       game program from it and the owner's disc), the lobby side and the save code compiled (prebuilt/), the scripts, the dolls
+#   bash host/make_package.sh --out DIR --owner --custom-maps DIR [...]    the same with the part that loads SaveMGO's custom maps
+#       (not in the public repository). It is never published.
+#   bash host/make_package.sh --out DIR --test [...]       for tests with stand-ins: install.sh does not look what is missing
+# Single parts: --program PATH (mpo-host, or mpo-test with its lib/, instead of the source), --navserve PATH, --cipher FILE (for tests
+# without a disc), --weapon-params FILE (the dolls' spare weapon values), --plausible FILE, --nav-stages DIR (meshes made before;
+# without: the server makes them), --prebuilt DIR.
+# In no package: disc data, generated game code, saves.
 # The last steps clean the text files of this machine's folders and working names, and refuse the package when one is left
 # (clean_package.py).
 set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
-OUT=""; PROG=""; NAVSERVE=""; CIPHER=""; MPOSRC=""; PLAUS=""; RECORDS=""; NAVST=""; LABEL=""; MODE=""
+OUT=""; PROG=""; NAVSERVE=""; CIPHER=""; CMAPS=""; PLAUS=""; NAVST=""; LABEL=""; MODE=""; PREBUILT=$REPO/prebuilt
 while [ $# -gt 0 ]; do
     case "$1" in
         --out) OUT=$2; shift 2 ;;
         --program) PROG=$2; shift 2 ;;
         --navserve) NAVSERVE=$2; shift 2 ;;
         --cipher) CIPHER=$2; shift 2 ;;
-        --mpo-src) MPOSRC=$2; shift 2 ;;
+        --custom-maps) CMAPS=$2; shift 2 ;;
+        --prebuilt) PREBUILT=$2; shift 2 ;;
         --plausible) PLAUS=$2; shift 2 ;;
         --weapon-params) WPARAMS=$2; shift 2 ;;
-        --units-records) RECORDS=$2; shift 2 ;;
         --nav-stages) NAVST=$2; shift 2 ;;            # the stages' meshes (tools/nav output, from the discs: private)
         --owner|--public|--test) MODE=${1#--}; shift ;;
         --label) LABEL=$2; shift 2 ;;                 # e.g. "beta 1": VERSION "build 1.00 beta 1 <hash>"
@@ -34,29 +32,21 @@ while [ $# -gt 0 ]; do
 done
 [ -n "$OUT" ] || { sed -n '2,20p' "$0"; exit 2; }
 case "$OUT" in /*) ;; *) OUT=$PWD/$OUT ;; esac          # (files are copied from inside other folders)
-if [ "$MODE" = owner ]; then
-    for w in "program:$PROG" "navserve:$NAVSERVE" "plausible:$PLAUS" "cipher:$CIPHER"; do
-        [ -z "${w#*:}" ] || { echo "--owner: no --${w%%:*} in the owner's package"; exit 2; }
+[ -n "$MODE" ] || { echo "one of --public, --owner, --test"; exit 2; }
+[ "$MODE" != owner ] || [ -f "$CMAPS/savempo/core.cmake" ] || { echo "--owner: --custom-maps DIR (savempo/ and net/) is needed"; exit 2; }
+if [ "$MODE" = public ]; then
+    for w in "program:$PROG" "navserve:$NAVSERVE" "plausible:$PLAUS" "cipher:$CIPHER" "custom-maps:$CMAPS"; do
+        [ -z "${w#*:}" ] || { echo "--public: no --${w%%:*} in a public package"; exit 2; }
     done
-    [ -d "$MPOSRC" ] || { echo "--owner: --mpo-src FOLDER (the source of the host program) is needed"; exit 2; }
-    [ ! -e "$MPOSRC/src/gen" ] && [ ! -e "$MPOSRC/src/host" ] || {
-        echo "--owner: $MPOSRC is a tree a build has worked in (src/gen: generated game code, src/host: the overlay, laid in again on the server): give the source as it came"; exit 2; }
-    RECORDS=${RECORDS:-$REPO/tools/units/records.py}
-    NAVST=${NAVST:-${NAV_WORK:-$REPO/../work/nav}/stages}
-fi
-lack=""
-[ -n "$PROG$MPOSRC" ] || lack="$lack, the host program or its source (--program, --mpo-src)"
-[ -f "$RECORDS" ] || lack="$lack, the soldier records' code (--units-records)"
-[ -d "$NAVST" ] || lack="$lack, the stages' meshes (--nav-stages)"
-if [ -n "$lack" ] && { [ "$MODE" = owner ] || [ -z "$MODE" ]; }; then
-    echo "this package would lack ${lack#, }: not written (--public: without its private parts; --test: for tests)"; exit 2
+    ls "$PREBUILT"/hostnet/proxy.*.so >/dev/null 2>&1 || { echo "--public: no compiled lobby side in $PREBUILT"; exit 2; }
+    [ -f "$PREBUILT/custommaps/maps.o" ] || { echo "--public: no custommaps/maps.o in $PREBUILT"; exit 2; }
 fi
 rm -rf "$OUT"; mkdir -p "$OUT/py/tools" "$OUT/bin"
 H=$REPO/host
 cp "$H"/install.sh "$H"/README.md "$H"/mpohost.sh "$H"/mpodoll.sh "$H"/mpohost-run "$H"/mpohost-agent "$H"/mpodoll-manager \
    "$H"/mpolog "$H"/mpohostctl "$H"/mgo1.sh "$H"/mpohost@.service "$H"/mpodoll@.service "$H"/mpodoll-manager.service \
    "$H"/server.env.example "$H"/bot.env.example "$H"/doll.env.example "$H"/game.ini.example "$H"/mpo-host-mac "$OUT/"
-[ ! -f "$H/mpo-dollgate" ] || [ "$MODE" = public ] || cp "$H/mpo-dollgate" "$OUT/"
+cp "$H/mpo-dollgate" "$OUT/"
 mkdir -p "$OUT/mpohostlib"
 cp "$H"/mpohostlib/*.py "$OUT/mpohostlib/"
 cp "$REPO/panel/i18n/settings_table.py" "$OUT/mpohostlib/settings_table.py"     # the one settings table (REQUIREMENTS 8)
@@ -67,12 +57,6 @@ for pkg in brain harness hostnet; do
         -name 'configs' -prune -o -name 'build.sh' -prune -o -name 'itemprobe.py' -prune -o \
         \( -name '*.py' -o -name '*.json' -o -name '*.cpp' -o -name '*.sh' \) -print | cpio -pdm --quiet "$OUT/py/$pkg")
 done
-# a public package holds these files of hostnet/ and no other
-if [ "$MODE" = public ]; then
-    for f in "$OUT"/py/hostnet/*; do
-        case "${f##*/}" in __init__.py|names.py|natstatus.py|peerwatch.py|portcheck.py|roomtext.py|seats.py|webfiles.py) ;; *) rm -rf "$f" ;; esac
-    done
-fi
 # the dolls' stage queries (navserve): the NAV library, Recast / Detour (zlib licence) and navserve.cpp, compiled by
 # install.sh with the system's g++ (sources only)
 mkdir -p "$OUT/src/nav/recast"
@@ -85,31 +69,23 @@ mkdir -p "$OUT/py/tools/re/addr"
 cp "$REPO"/tools/re/addr/*.json "$OUT/py/tools/re/addr/"
 mkdir -p "$OUT/py/tools/units"
 cp "$REPO"/tools/units/*.py "$OUT/py/tools/units/"
-# tools/units/records.py is in the private part: only with --units-records
-rm -f "$OUT/py/tools/units/records.py"
-if [ -n "$RECORDS" ]; then mkdir -p "$OUT/private"; cp "$RECORDS" "$OUT/private/records.py"; chmod 600 "$OUT/private/records.py"; fi
-# build/ (build_host.sh and the overlay) only with the host program's source it builds from: without it install.sh could not
-# build, and keeps an installed program or waits for one (the project's notes)
-if [ -n "$MPOSRC" ] && [ -f "$REPO/tools/build/build_host.sh" ]; then
-    mkdir -p "$OUT/build/src"; cp "$REPO/tools/build/build_host.sh" "$REPO/tools/build/overlay_host.sh" "$OUT/build/"      # (the rest there: this project's tests)
-    cp -r "$REPO/src/host" "$OUT/build/src/host"                  # the overlay build_host.sh applies (BUILD.md 2)
-    find "$OUT/build" -name '__pycache__' -prune -exec rm -rf {} +
+# the lobby side and the save code: compiled, one file for each Python version, in the place of their source
+if ls "$PREBUILT"/hostnet/*.so >/dev/null 2>&1; then
+    for so in "$PREBUILT"/hostnet/*.so "$PREBUILT"/tools/units/*.so; do
+        d=${so#"$PREBUILT"/}; cp "$so" "$OUT/py/$d"
+        n=${d%%.*}; rm -f "$OUT/py/$n.py"
+    done
 fi
-if [ -n "$MPOSRC" ]; then
-    case "$(basename "$MPOSRC")" in mpo-pc-src-*) ;; *) echo "--mpo-src: an mpo-pc-src-* folder or archive"; exit 2 ;; esac
-    PARTS=$REPO/tools/build/source_parts.txt
-    if [ -d "$MPOSRC" ] && [ -f "$PARTS" ]; then          # only what the build and the server's tools need
-        T=$OUT/build/$(basename "$MPOSRC"); mkdir -p "$T"
-        # (a line: a file, a folder with all in it, or <folder>/* for its own files only; # begins a comment)
-        (cd "$MPOSRC" && sed 's/ *#.*//; /^ *$/d' "$PARTS" | while read -r f; do
-            case "$f" in *'*'*) L=$(find "${f%/*}" -maxdepth 1 -type f -name "${f##*/}" | sort) ;; *) L=$(ls -d "$f" 2>/dev/null || true) ;; esac
-            [ -n "$L" ] || { echo "source_parts.txt: no $f in $MPOSRC" >&2; exit 1; }
-            echo "$L"
-        done > "$OUT/parts.lst" && tar -cf - --exclude=__pycache__ --exclude=src/gen --exclude=src/host -T "$OUT/parts.lst") | (cd "$T" && tar -xf -)
-        rm -f "$OUT/parts.lst"
-    else
-        [ "$MODE" != owner ] || { echo "--owner: no $PARTS"; exit 2; }
-        cp -r "$MPOSRC" "$OUT/build/"
+# build/: the engine's source, the host's own part of it and the script that builds them with the owner's disc
+if [ -z "$PROG" ]; then
+    mkdir -p "$OUT/build/src"; cp "$REPO/tools/build/build_host.sh" "$REPO/tools/build/overlay_host.sh" "$OUT/build/"
+    cp -r "$REPO/src/host" "$OUT/build/src/host"
+    (cd "$REPO" && tar -cf - --exclude=__pycache__ --exclude=ext --exclude=games --exclude=work --exclude=src/gen --exclude=src/host engine) | tar -xf - -C "$OUT/build"
+    # what loads SaveMGO's custom maps: compiled (prebuilt/custommaps), or the owner's source of it
+    if [ -n "$CMAPS" ]; then cp -r "$CMAPS/savempo" "$OUT/build/engine/src/"; cp "$CMAPS"/net/* "$OUT/build/engine/src/net/"
+    elif [ -f "$PREBUILT/custommaps/maps.o" ]; then
+        S=$OUT/build/engine/src/savempo; mkdir -p "$S"
+        cp "$PREBUILT/custommaps/maps.o" "$PREBUILT/custommaps/core.cmake" "$S/"; cp "$PREBUILT/custommaps/maps.h" "$S/savempo.h"
     fi
 fi
 # SaveMGO's online weapon values (its web's public text/weapon_params.bin): the dolls' spare while that web does not answer (hostnet/webfiles.py)
@@ -195,7 +171,7 @@ if [ -n "$CIPHER" ]; then mkdir -p "$OUT/private"; cp "$CIPHER" "$OUT/private/mp
     MPO_CIPHER_TABLE=$CIPHER python3 -B -c 'import sys; sys.path.insert(0, sys.argv[1]); from hostnet import wire; wire.write_keys(sys.argv[2])' \
         "$REPO" "$OUT/private/mpo_lobby_keys"
 fi
-echo "${MODE:-full}" > "$OUT/KIND"          # what install.sh does when a part is missing on the server: owner, full: an error; public: told; test: nothing
+echo "$MODE" > "$OUT/KIND"          # public, owner; test: install.sh does not look what is missing
 find "$OUT" -name __pycache__ -prune -exec rm -rf {} +     # compiled caches of the copied sources
 # nothing of this machine, no working name, no file that never goes out
 python3 -B "$H/clean_package.py" clean "$OUT"
@@ -203,7 +179,7 @@ if ! python3 -B "$H/clean_package.py" check "$OUT"; then
     [ "$MODE" = test ] || { mv "$OUT" "$OUT.refused"; echo "not a package: see above ($OUT.refused)"; exit 1; }
 fi
 chmod +x "$OUT"/*.sh "$OUT"/mpo-host-mac "$OUT"/mpohost-run "$OUT"/mpohost-agent "$OUT"/mpodoll-manager "$OUT"/mpolog "$OUT"/mpohostctl
-[ ! -f "$OUT/mpo-dollgate" ] || chmod +x "$OUT/mpo-dollgate"
+chmod +x "$OUT/mpo-dollgate"
 # what the package holds, for install.sh: a package that lost files on its way is refused, not installed in part
 (cd "$OUT" && find . -type f ! -path ./VERSION ! -path ./MANIFEST.sha256 -print0 | sort -z | xargs -0 sha256sum) > "$OUT/MANIFEST.sha256"
 # the package's own hash, always: every file but VERSION, by path and content. A server keeps this line (PACKAGE), so that any

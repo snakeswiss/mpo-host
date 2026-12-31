@@ -745,7 +745,6 @@ void SshServer::DoInstall(Ssh& ssh) {
             return !cancelInstall_;
         }
         if (line.rfind("@is_", 0) == 0) { std::lock_guard<std::mutex> g(mu_); inst_.buildStage.clear(); inst_.phase = line; }     // (what it does now: a step can take minutes)
-        if (line.rfind("@iw_parts|", 0) == 0) { std::lock_guard<std::mutex> g(mu_); inst_.without = line; }
         if (!line.empty()) ILog(line);
         return !cancelInstall_;
     }, cancelInstall_, 3600000, RootIn());

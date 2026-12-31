@@ -356,9 +356,10 @@ bool App::ServerOld(std::string& has, std::string& mine) {
     return !mine.empty() && (st.package.empty() || (hash && st.package != mine));
 }
 
-bool App::PackPublic() {
-    if (packPublic_ < 0) packPublic_ = !demo_ && PackFile(Sources().serverDir, "KIND").rfind("public", 0) == 0;
-    return packPublic_ == 1;
+bool App::CustomMaps() {
+    if (!Status().agent.empty()) return !Status().mapsOff;
+    if (packMaps_ < 0) packMaps_ = demo_ || PackFile(Sources().serverDir, "KIND").rfind("public", 0) != 0;
+    return packMaps_ == 1;
 }
 
 int App::RealPlayers() const {

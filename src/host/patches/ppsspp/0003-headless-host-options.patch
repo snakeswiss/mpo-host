@@ -1,0 +1,60 @@
+--- a/headless/Headless.cpp
++++ b/headless/Headless.cpp
+@@ -88,6 +88,9 @@
+ #include "AndroidHeadlessGLContext.h"
+ #endif
+ 
++// MPO Host (src/host): roles, pacer, brain channel.
++#include "mpo_host.h"
++
+ static Path g_comparisonScreenshot;
+ static Path g_screenshotSavePath;
+ static Path g_screenshotDir;
+@@ -199,6 +202,7 @@
+ 	fprintf(stderr, "  --rtc-base=SECONDS    start the PSP clock at this Unix time instead of the host's\n");
+ 	fprintf(stderr, "  --dump-mem-at=SECONDS:ADDR:SIZE:FILE,...  write guest memory to FILE at emulated times\n");
+ 	fprintf(stderr, "  --poke-mem-at=SECONDS:ADDR:FILE,...  copy FILE into guest memory at emulated times\n");
++	mpohost::PrintUsage();
+ 	return 1;
+ }
+ 
+@@ -1064,6 +1068,11 @@
+ 			stickItems.insert(stickItems.end(), items.begin(), items.end());
+ 			continue;
+ 		}
++		if (const int r = mpohost::ParseArg(argv[i])) {
++			if (r < 0)
++				return 1;
++			continue;
++		}
+ 		if (!strncmp(argv[i], "--rtc-base=", 11)) {
+ 			g_rtcBase = (int32_t)strtol(argv[i] + 11, nullptr, 0);
+ 			g_rtcBaseSet = true;
+@@ -1092,6 +1101,8 @@
+ 	// Needed before any sockets can be used (WSAStartup on Windows), by the WebSocket debugger
+ 	// and by tests and games that use sceNetInet.
+ 	net::Init();
++	if (!mpohost::Start())
++		return 1;
+ 
+ 	AutoTestOptions testOptions{};
+ 	testOptions.compare = cmdLineOptions.compare.value_or(false);
+@@ -1360,6 +1371,9 @@
+ 	// ApplyToConfig() has the final say, applied after RestoreDefaults() and the headless
+ 	// overrides above, so a matching command line flag always wins.
+ 	cmdLineOptions.ApplyToConfig();
++	// MPO Host (src/host): the instance's network identity, now that the configuration is final.
++	if (!mpohost::BeforeBoot())
++		return 1;
+ 
+ 	// pspautotests is plain homebrew PRXes so do not ship user libraries that a retail disc may carry. 
+ 	// So we must use HLE, unless we install firmware.
+@@ -1757,6 +1771,8 @@
+ 	}
+ #endif
+ 
++	mpohost::Stop();
++
+ 	// A request finishing while globals are destroyed at exit touches g_OSD, which may be gone by then.
+ 	g_DownloadManager.CancelAll();
+ 

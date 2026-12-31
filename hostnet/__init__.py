@@ -9,5 +9,5 @@
   peerwatch.py  why a player's connection is dropped
   webfiles.py   the two public files a doll's game asks for at its log-in
 
-The lobby proxy and the dolls' own lobby (proxy.py, dollgate.py) are in MPO Host's private part.
+The lobby proxy and the dolls' own lobby (proxy, dollgate) are compiled modules in the package (prebuilt/).
 """

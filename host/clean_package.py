@@ -13,7 +13,7 @@ import sys
 
 TEXT_MAX = 8 << 20
 # another project's files stay as they are: PPSSPP's patches must still apply to them (looked at all the same)
-SKIP_CLEAN = re.compile(r"src/nav/recast/|build/mpo-pc-src-[^/]*/(src/|.*\.patch$)")
+SKIP_CLEAN = re.compile(r"src/nav/recast/|build/engine/(src/|.*\.patch$)")
 NAMES = r"cl" + "aude|anth" + "ropic|open" + "ai|chat" + r"gpt|\bcop" + r"ilot\b|\bgem" + r"ini\b|\bllm\b"
 AREAS = "BRAIN|BUILD|HARNESS|HOSTOPS|LIGHT|MAPS|NAV|NET|PANEL|RE|SPEED|TEST|UNITS"
 SUBST = (

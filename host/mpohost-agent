@@ -271,7 +271,7 @@ def cmd_version():
     return {"ok": True, "agent": AGENT_VERSION, "version": version_file(), "package": version_file("PACKAGE"), "program": kind, "kick_ok": any(C.kick_ok(h) for h in C.hosts()),
             "kick_discs": sorted(C.KICK_DISCS), "hosts": C.hosts(),
             "max_hosts": P.MAX_HOSTS, "games": list(T.GAMES),
-            "features": {"unit": UN.can_make(), "doll_level": True, "rename_live": True, "ranked": True}}
+            "features": {"unit": UN.can_make(), "doll_level": True, "rename_live": True, "ranked": True, "custom_maps": S.part()}}
 
 
 def cmd_install_check():
@@ -697,7 +697,7 @@ def dolls_answer(h, cfg=None, extra=None):
             try:
                 pfit = UN.fit_summary(prof, game, room)
             except Fail:
-                pfit = None                       # tools/units or its private part is not installed
+                pfit = None                       # tools/units is not installed
         slots.append(dict(sl, enabled=sl["slot"] <= cfg["count"], effective_level=e["said"], doll=n,
                           user_id="0x%08X" % P.doll_user_id(sl["slot"]),
                           unit=UN.summary(u), unit_request=(u or {}).get("request"), unit_written=UN.written_for(n, disc),
@@ -1029,6 +1029,8 @@ def cmd_maps():
 def cmd_maps_fetch():
     """The owner's button: asked now, whatever the pauses. It takes minutes, so it runs by itself and `maps` tells how it stands."""
     srv, discs = C.server(), maps_discs()
+    if not S.part():
+        raise Fail("this server's game program plays the disc's maps only", "maps_part")
     if not S.address(srv):
         raise Fail("this server has a network of its own and no address for the custom maps (UPDATE_URL)", "maps_off")
     if not discs:
@@ -1375,7 +1377,9 @@ def cmd_status():
     black, white, only = lists_read(h)
     a, _ = applied_settings(h, game)
     mirror = read_json(os.path.join(P.bot_state(h), "dollgate_mirror.json"), {}) or {}
-    rot = [g for g in (mirror.get("games") or []) if g and g[1]] or (a or s)["rotation"]
+    # (gamesSent: the maps the game asked for; the lobby writes COMM BASE for every custom map)
+    sent = (mirror.get("settings") or {}).get("gamesSent") or mirror.get("games") or []
+    rot = [g for g in sent if g and g[1]] or (a or s)["rotation"]
     cur = px.get("current") if isinstance(px.get("current"), int) else 0
     rule_now, mp = (rot[cur] if 0 <= cur < len(rot) else (-1, -1)) if px.get("created") else (-1, -1)
     res.update({

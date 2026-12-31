@@ -35,6 +35,11 @@ void App::MapsLoad(bool now) {
 
 void App::MapsBlock() {
     if (!Connected() || Status().agent.empty()) { maps_ = Json(); mapsAt_ = -100; return; }
+    if (!CustomMaps()) {
+        Section(T("l_custom_maps"));
+        Para(T("p_no_maps"));
+        return;
+    }
     MapsLoad(false);
     if (maps_["source"].kind != Json::Str) return;
     Section(T("l_custom_maps"));

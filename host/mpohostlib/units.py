@@ -12,9 +12,10 @@ The saves, from the owner's own data (the project's notes):
   - each doll's save is the template with the doll's unit written into one team (writer.write_folder), made at the
     doll's start whenever its unit or the template changed: /var/lib/mpohost/doll<n>/template, with unit.written.json.
 The writer needs the project's save code (MPO_PC_SRC: the host program's source the server's build used, /opt/mpohost/build/mpo, with
-its ext/ppsspp) and tools/units/records.py (a private part of the package, HOSTOPS.md 9 H9)."""
+its ext/ppsspp: the console constants are read there) and tools/units' record and save code (records, mposave, compiled)."""
 import hashlib
 import importlib
+import importlib.machinery
 import io
 import json
 import os
@@ -35,12 +36,18 @@ _DIRS = [os.environ.get("MPOHOST_UNITS_DIR", ""), os.path.join(P.HOME, "py", "to
 PROFILES_PLUS = ("rookie", "regular", "veteran", "elite", "max")
 
 
+def _records(d):
+    """Whether tools/units in `d` has its record code: compiled for this Python, or its source."""
+    return os.path.isfile(os.path.join(d, "records.py")) or any(
+        os.path.isfile(os.path.join(d, "records" + x)) for x in importlib.machinery.EXTENSION_SUFFIXES)
+
+
 def _unitgen():
     for d in _DIRS:
         if d and os.path.isfile(os.path.join(d, "unitgen.py")):
-            if not os.path.isfile(os.path.join(d, "records.py")):
-                raise Fail("tools/units/records.py (a private part of the package: make_package.sh --units-records) is "
-                           "not installed: the dolls play the server's save", "unit", "records.py missing")
+            if not _records(d):
+                raise Fail("the record code of tools/units is not there for this server's Python (%d.%d): the dolls play the server's save"
+                           % sys.version_info[:2], "unit", "records.py missing")
             if d not in sys.path:
                 sys.path.insert(0, d)
             return importlib.import_module("unitgen")
@@ -48,8 +55,8 @@ def _unitgen():
 
 
 def can_make():
-    """Whether this server can write units (records.py is a private part: a public package has none)."""
-    return any(d and os.path.isfile(os.path.join(d, "unitgen.py")) and os.path.isfile(os.path.join(d, "records.py")) for d in _DIRS)
+    """Whether this server can write units (its record code is there)."""
+    return any(d and os.path.isfile(os.path.join(d, "unitgen.py")) and _records(d) for d in _DIRS)
 
 
 def region_of(disc):

@@ -10,9 +10,8 @@ account: they log in to a small lobby on your server (the doll gate) and join th
 The desktop program MPO Host installs and drives all of this over SSH. This file says what it does, for owners who
 want to know or do it by hand.
 
-It describes the complete package. The public one lacks MPO Host's private part (the lobby proxy, the doll gate, the host
-program's source, the stages' meshes): install.sh says what is missing, and no host can start on a new server. Over a complete
-installation the public package keeps the private part that is already there.
+Three parts of the package are compiled files instead of source: the lobby side, the save code and what loads SaveMGO's custom
+maps (`prebuilt/README.md` in the repository). The lobby's keys are in none of them: install.sh reads them from your own disc.
 
 ## What SaveMGO sees
 

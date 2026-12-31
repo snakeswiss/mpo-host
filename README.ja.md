@@ -4,7 +4,7 @@
 
 MPO Host は、METAL GEAR SOLID PORTABLE OPS（以下 MPO）と PORTABLE OPS PLUS（以下 MPO+）のゲームを、あなたが借りた Linux サーバーから SaveMGO 上で24時間ホストし続けるためのものです。空いた席はボット（**ドール**）が埋め、本物のプレイヤーと同じルールでプレイします。デスクトップ用のプログラムがすべてをセットアップします。1ページ入力して GO を押すだけです。
 
-**ダウンロード：** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz)（build 1.00 beta 3q、2026年12月31日）。これは公開版です。[公開しているもの](#公開しているもの)をご覧ください。
+**ダウンロード：** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz)（build 1.00 beta 3r、2026年12月31日）。これと自分のディスク、借りたサーバーがあれば、ドールのいる自分のルームを立てられます。
 
 ![WESTERN WILDERNESS で敵を探し、狙い、ヘッドショットを決めるドール](docs/img/play/headshot.gif)
 
@@ -33,17 +33,11 @@ MPO Host は、METAL GEAR SOLID PORTABLE OPS（以下 MPO）と PORTABLE OPS PLU
 | ![ネイキッド・スネークを使うドール](docs/img/play/snake.gif) | ![ジーンを使うドール](docs/img/play/gene.gif) |
 | 敵を探すネイキッド・スネーク | 物陰から飛び出すジーン |
 
-## 公開しているもの
+## ソースについて
 
-このリポジトリには、デスクトップ用のプログラム、ドールの頭脳、ドールの移動、サーバー側のスクリプトが入っています。MPO Host には公開していない**非公開の部分**もあります。ロビー側と、ホストプログラムのソースです。SaveMGO のサーバーとプラグインのコードも、ここにはありません。
+ホストに必要なものは、すべてこのリポジトリにあります。デスクトップ用のプログラム、ドールの頭脳と移動、サーバー側のスクリプト、そしてホストプログラムのソース（`engine/`、PPSSPP を利用）です。ホストプログラムは、あなたのサーバーがあなた自身のディスクを使ってビルドします。
 
-| | 公開版 | 完全版 |
-|---|---|---|
-| MPO Host がすでにインストールされたサーバーの管理 | できる | できる |
-| 新しいホストの設置 | できない（何も送信する前にプログラムが知らせます） | できる |
-| プログラム、頭脳、移動のコードを読む、変更する | できる | できる |
-
-以下の説明は完全版のものです。
+次の3つの小さな部分だけは、ソースではなくコンパイル済みで入っています（[`prebuilt/`](prebuilt/README.md)）。ロビー側、セーブデータの処理、SaveMGO のカスタムマップを読み込む部分です。SaveMGO のサーバーとプラグインのコードは、ここにはありません。
 
 ## 必要なもの
 
@@ -56,7 +50,7 @@ MPO Host は、METAL GEAR SOLID PORTABLE OPS（以下 MPO）と PORTABLE OPS PLU
 ## クイックスタート
 
 1. サーバーを借ります。条件は x86-64、**Ubuntu 24.04**、root 権限、2コアとメモリ 4 GB 以上、空きディスク 10 GB、パブリック IPv4、UDP 5730 から 5733 が開いていることです。アドレスとパスワードが届きます。
-2. MPO Host の完全版（Windows 版または Linux 版）をフォルダーごと展開して、`MPO Host.exe`（Windows）または `MPO-Host`（Linux）を起動します。QUICK SETUP のページが開きます。
+2. MPO Host（Windows 版または Linux 版）をダウンロードし、フォルダーごと展開して、`MPO Host.exe`（Windows）または `MPO-Host`（Linux）を起動します。QUICK SETUP のページが開きます。
 3. ページを入力して **GO** を押します。入力するのは、サーバーのアドレスとパスワード、ホストの SaveMGO アカウント、ディスクイメージ、セーブデータです。
 
 GO を押すと、すべてがインストールされ、ルームが立ち、ドールが入ります。初回はサーバーがあなたのディスクからホストをビルドします。4コアで約12分、2コアで約30分かかり、これにディスクイメージの送信時間が加わります。アップデートは1、2分で終わります。途中で失敗した場合は、理由とどうすればよいかがページに表示されます。もう一度 GO を押すと、そこから再開します。
@@ -84,7 +78,7 @@ GO を押すと、すべてがインストールされ、ルームが立ち、�
 - ドールは、サーバーの中だけにある専用の小さなロビーから参加します。SaveMGO からは見えず、アカウントも成績もありません。
 - ルームは標準で**ランクなし**です。成績はサーバーの外に出ません。ランクありのリアルコンバットはホストが選べます。その場合も、数えられるのは本物のプレイヤーの成績だけです。
 - ルームが失われたりサーバーが再起動したりしても、ホストは自動で戻ります。
-- SaveMGO のカスタムマップ（MPO+）は、マップリストに入れるとサーバーが自動で取得します。
+- マップリストにはすべてのマップを入れられます。自分のディスクにあるマップと、MPO+ では SaveMGO のカスタムマップ（TANKER DECK、HELIPORT、GROZNYJ GRAD など）です。カスタムマップはサーバーが自動で取得し、ドールはどのマップでも動けます。
 
 ## 借りるサーバーの選び方
 
@@ -134,11 +128,11 @@ GO を押すと、すべてがインストールされ、ルームが立ち、�
 
 ## 自分でビルドする
 
-完全版では、何もビルドする必要はありません。QUICK SETUP があなたのサーバー上でホストをビルドします。プログラムを自分でビルドする場合は、Ubuntu 24.04 で次のコマンドを使います。
+自分で何かをビルドする必要はありません。QUICK SETUP があなたのサーバー上でホストをビルドします。プログラムを自分でビルドする場合は、Ubuntu 24.04 で次のコマンドを使います。
 
 ```bash
 git clone https://github.com/snakeswiss/mpo-host.git && cd mpo-host
-bash host/make_package.sh --public --out out/server --label source    # server package, without the private part
+bash host/make_package.sh --public --out out/server --label source    # server package
 SERVER_PKG=$PWD/out/server bash panel/build_linux.sh                  # Linux
 SERVER_PKG=$PWD/out/server bash panel/build.sh                        # Windows (needs g++-mingw-w64-x86-64)
 ```

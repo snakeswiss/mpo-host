@@ -1,0 +1,28 @@
+--- a/src/game/mpo_game.cpp
++++ b/src/game/mpo_game.cpp
+@@ -10,6 +10,7 @@
+ #include "mpo_testenv.h"
+ #include "mpo_patterns.h"
+ #include "fastload.h"
++#include "mpo_host.h"
+ 
+ namespace mpo {
+ 
+@@ -73,6 +74,9 @@
+ 	static const bool noInterp = mpo_test_nohook("FrameSync.interp");
+ 	static const bool noFastload = mpo_test_nohook("FrameSync.fastload");
+ 	static const bool noCamera = mpo_test_nohook("FrameSync.camera");
++	// MPO Host (src/host): the brain reads the finished tick and leaves its pad before the vblank wait,
++	// so the wait's pad sample carries it to the next tick (its mouse counts are latched below).
++	mpohost::OnFrameSync();
+ 	if (!noDisplay)
+ 		display::on_tick();
+ 	if (!noFairness)
+@@ -84,6 +88,7 @@
+ 	original(c, fb);
+ 	if (!noCamera)
+ 		camera::on_tick_end();
++	mpohost::OnFrameSyncEnd();
+ }
+ 
+ }  // namespace mpo

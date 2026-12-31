@@ -1,0 +1,26 @@
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -1124,6 +1124,12 @@
+ 	endif()
+ endif()
+ 
++# MPO Host (src/host): the host-only build has no frontend, but everything from here on is compiled as in the engine
++# program (MPO_FRONTEND: instance ids from MPO_INSTANCE, the disc's own fonts, no user compat.ini or per-game config).
++if(NOT MPO_FRONTEND_DIR)
++	add_compile_definitions(MPO_FRONTEND=1 MPO_FRONTEND_VERSION="1.0.0-beta.2")
++endif()
++
+ if(NOT LIBRETRO)
+ 	# add_compile_definitions() only affects targets created after the call, and
+ 	# add_subdirectory() snapshots the parent's directory-scope state at the point it's
+--- a/Core/CMakeLists.txt
++++ b/Core/CMakeLists.txt
+@@ -844,7 +844,7 @@
+ endif()
+ # Game layer modules compiled into Core; each src/<module>/core.cmake adds its own sources
+ # with target_sources(Core PRIVATE ...).
+-foreach(mpo_mod game content net savempo onlinegate lanoff nativeui controls)
++foreach(mpo_mod game content net savempo onlinegate lanoff nativeui controls host)
+ 	if(EXISTS ${MPO_ROOT}/src/${mpo_mod}/core.cmake)
+ 		include(${MPO_ROOT}/src/${mpo_mod}/core.cmake)
+ 	endif()

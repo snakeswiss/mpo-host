@@ -34,6 +34,7 @@ struct HostStatus {
     std::string package;           // the version line of the server package it was installed from ("": before the agent's contract 1.9)
     std::string program;           // the host program it runs (mpo-host, or mpo-test on a test server)
     bool unitsOff = false;         // its package cannot write the dolls' own units (version: features.unit false; an older agent says nothing)
+    bool mapsOff = false;          // its game program cannot load SaveMGO's custom maps (version: features.custom_maps false)
     std::string feed;              // how the host's status came: "watch" (the agent's stream), "poll" (an older agent), "" (none yet, or the example)
     std::vector<HostEntry> hosts;
     bool hostsRead = false;        // the server has answered with its hosts (until then: not known, not "none")
@@ -87,7 +88,6 @@ struct InstallProgress {
     std::vector<std::string> lines;
     std::string error;
     std::string ask;               // ended before anything was sent, with a question for the owner ("@q_mgo1|...": yes, and it is begun again)
-    std::string without;           // "@iw_parts|cipher,records": a package for everyone, what it cannot do; "" everything
     // the game program built on the server from the owner's disc (the first time: 40 minutes to an hour; the project's notes)
     std::string buildStage;        // its step now (deps, source, overlay, engine, discs, analyze, codegen, compile, check), "" none
     int buildPct = 0;

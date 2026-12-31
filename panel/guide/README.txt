@@ -8,9 +8,6 @@ The game does not run on your PC. It runs on a server: a computer that you rent 
 always on. MPO Host, on your PC (Windows or Linux), installs everything there and controls it from a distance. Once the
 game is online, you can turn your PC off: it goes on.
 
-This guide is for the complete version. The public version, from GitHub, has no private part: it looks after a server on
-which MPO Host is already installed, and cannot install a new host.
-
 You have never rented a server? Follow "FROM A TO Z", in order. There is no command to type.
 
     1. Quick start

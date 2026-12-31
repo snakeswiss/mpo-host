@@ -167,7 +167,7 @@ std::string Error(const Json& j) {
     const std::string code = j["code"].Text();
     // the owner's save is fine, the game program that rewrites it is not there (its build failed): not a matter of the save
     if ((code == "save" || code == "unit") && j["args"][(size_t)0].Text() == "mpo_src") return "@e_build_missing";
-    // a server package without its private part (records.py) cannot write units: said as the installation says it
+    // a server package without its soldier records cannot write units: said as the installation says it
     if (code == "unit" && (j["args"][(size_t)0].Text() == "records.py missing" || j["args"][(size_t)0].Text() == "tools/units missing")) return "@iw_units";
     if (!code.empty() && HasKey(("e_" + code).c_str())) {
         std::string m = "@e_" + code;
@@ -186,6 +186,7 @@ void Version(const Json& v, HostStatus& s) {
     s.package = v["package"].Text();
     s.program = v["program"].Text();
     s.unitsOff = v["features"]["unit"].kind == Json::Bool && !v["features"]["unit"].Truthy();
+    s.mapsOff = v["features"]["custom_maps"].kind == Json::Bool && !v["features"]["custom_maps"].Truthy();
 }
 
 std::string StatusLine(int host) { return std::string(kAgent) + " --host " + std::to_string(host) + " status"; }

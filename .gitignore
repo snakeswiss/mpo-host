@@ -13,12 +13,15 @@
 work/
 build/
 !tools/build/
+!engine/tools/build/
 build-*/
 out/
 *.o
+!prebuilt/custommaps/maps.o
 *.a
 *.exe
 *.dll
 *.so
+!prebuilt/**/*.so
 __pycache__/
 *.pyc

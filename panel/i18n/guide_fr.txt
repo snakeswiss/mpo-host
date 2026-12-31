@@ -8,9 +8,6 @@ La partie ne tourne pas sur ton PC. Elle tourne sur un serveur : un ordinateur q
 qui reste toujours allumé. MPO Host, sur ton PC (Windows ou Linux), y installe tout et le commande à distance. Une fois
 la partie en ligne, tu peux éteindre ton PC : elle continue.
 
-Ce guide est celui de la version complète. La version publique, sur GitHub, n'a pas la partie privée : elle s'occupe d'un
-serveur où MPO Host est déjà installé, et ne peut pas installer un nouvel hôte.
-
 Tu n'as jamais loué de serveur ? Suis « DE A À Z », dans l'ordre. Il n'y a aucune commande à taper.
 
     1. Démarrage rapide

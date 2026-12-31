@@ -100,14 +100,13 @@ std::string TrMsg(const std::string& m) {
         parts[1] = MapName(atoi(parts[1].c_str()));
         if (HasKey(("mo_" + parts[2]).c_str())) parts[2] = T(("mo_" + parts[2]).c_str());
     }
-    if (parts[0] == "ie_parts" || parts[0] == "iw_parts") {
-        // what the server lacks, by comma: named (part_<name>), or, of a package for everyone, what it cannot do without it (lack_<name>)
-        const bool lack = parts[0][1] == 'w';
+    if (parts[0] == "ie_parts") {
+        // what the server lacks, by comma: named (part_<name>)
         std::string all;
         for (size_t b = 0; b <= parts[1].size();) {
             const size_t e = std::min(parts[1].find(',', b), parts[1].size());
-            const std::string p = parts[1].substr(b, e - b), k = (lack ? "lack_" : "part_") + p;
-            if (!p.empty()) all += (all.empty() ? "" : lack ? " " : ", ") + (HasKey(k.c_str()) ? std::string(T(k.c_str())) : p);
+            const std::string p = parts[1].substr(b, e - b), k = "part_" + p;
+            if (!p.empty()) all += (all.empty() ? "" : ", ") + (HasKey(k.c_str()) ? std::string(T(k.c_str())) : p);
             b = e + 1;
         }
         parts[1] = all;

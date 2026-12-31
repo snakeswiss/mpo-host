@@ -1,0 +1,19 @@
+--- a/Core/HW/Display.cpp
++++ b/Core/HW/Display.cpp
+@@ -242,11 +242,16 @@
+ 	}
+ }
+ 
++// MPO Host (src/host): called at the end of every vblank, after the pad sample (the pacer, the brain channel).
++void (*g_mpoHostVblankEnd)() = nullptr;
++
+ void DisplayFireVblankEnd() {
+ 	isVblank = 0;
+ 
+ 	__IoVblank();
+ 	__CtrlVblank();
++	if (g_mpoHostVblankEnd)
++		g_mpoHostVblankEnd();
+ }
+ 
+ void DisplayFireFlip() {

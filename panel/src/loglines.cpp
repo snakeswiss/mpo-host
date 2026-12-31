@@ -74,7 +74,7 @@ static std::string Host(const std::string& t) {
         if (const size_t c = map.rfind(": "); c != std::string::npos) map = map.substr(c + 2);
         const std::string why = Between(t, " room's rotation: ", "");
         return "@w_map_out|" + map + "|" + (Has(why, "SaveMGO does not have it") ? "@mo_not_listed" : Has(why, "not all of its files are here") ? "@mo_incomplete" :
-                                            Has(why, "its files are not here") ? "@mo_no_set" : Has(why, "the dolls have no way through this version of it") ? "@mo_no_mesh" : why);
+                                            Has(why, "its files are not here") ? "@mo_no_set" : Has(why, "the dolls have no way through this version of it") ? "@mo_no_mesh" : Has(why, "plays the disc's maps only") ? "@mo_no_part" : why);
     }
     if (Has(t, "the host bot ended its room in ")) return "@ev_host_left|" + Number(t, " s (");
     if (Has(t, "forced leave: the host bot was told to leave")) return "@ev_host_forced|" + Number(t, "its game is stopped (");

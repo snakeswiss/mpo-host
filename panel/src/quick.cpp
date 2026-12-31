@@ -314,7 +314,6 @@ void App::QuickTick() {
             // the disc: this PC's, else the one that the server keeps
             LookServerHas();
             if (!serverHas_.known && age < 20) break;
-            if (!there && quickIn_.address.empty() && PackPublic()) { QuickFail(QS_INSTALL, "@p_no_part", nullptr); break; }      // (said before a disc is sent; --quick tests go on)
             const bool lacks = serverHas_.known ? serverHas_.disc[qsGame_].empty() : !there;
             if (lacks && DiscIdOf(qsGame_).empty()) { QuickFail(QS_INSTALL, "@qs_disc_none", "qh_disc"); break; }
             std::string has, mine;
@@ -377,11 +376,6 @@ void App::QuickTick() {
                 // a closed UDP port, or a team that the room's settings refuse (the server's checks before a start): no room will come, so the
                 // owner is told at once
                 if (h.state == "offline" && age > 5 && SaveRefused(h.reason)) { QuickFail(QS_ONLINE, h.reason, "qh_save"); qs_.resumeAt = QS_SAVE; return; }
-                // a public package on a server without the private part: no room will come
-                if (const std::string w = server_->install().without; h.state == "offline" && age > 5 && (w.find("program") != std::string::npos || w.find("cipher") != std::string::npos)) {
-                    QuickFail(QS_ONLINE, w, nullptr);
-                    return;
-                }
                 if (h.state == "offline" && age > 5 && h.reason.rfind("@st_port_", 0) == 0) { QuickFail(QS_ONLINE, h.reason, "qh_retry"); return; }
             }
         if (age > (quickIn_.onlineWait > 0 ? quickIn_.onlineWait : 600)) QuickFail(QS_ONLINE, "@qs_not_online", "qh_log");   // (a start takes about a minute, more when the lobby answers slowly)
@@ -419,7 +413,6 @@ void App::QuickSteps() {
     }
     if (qs_.step == QS_ONLINE && qs_.running && qs_.away) Para(T("p_qs_away"), kInfoInk);
     if (qs_.step == QS_INSTALL && qs_.running && (demo_ || (server_ && !server_->install().buildStage.empty()))) Para(T("p_building"), kInfoInk);
-    if (qs_.failed < 0 && server_ && !demo_) if (const InstallProgress ip = server_->install(); ip.ok && !ip.without.empty()) Para(TrMsg(ip.without), kInfoInk);
 }
 
 // a path as Windows copies it ("Copy as path"): without its quotes and spaces
@@ -516,7 +509,6 @@ void App::PageQuick() {
         if (!demo_) cfg.Save();
         QuickGo();
     }
-    if (!qs_.running && quickIn_.address.empty() && Status().agent.empty() && PackPublic()) Para(T("p_no_part"), kWarnInk);
     if (!qs_.running && !missing.empty()) Para(TF("p_qs_missing", missing.c_str()), kInfoInk);
     if (!qs_.running && !qs_.done && missing.empty()) {
         need(qsGame_ == GAME_MPO ? "l_disc_mpo" : "l_disc_plus", keptDisc || disc_[qsGame_][0]);
