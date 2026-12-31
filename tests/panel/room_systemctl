@@ -1,0 +1,67 @@
+#!/usr/bin/env python3
+"""quick_server.sh's systemctl: tests/hostops/fake_systemctl in its record mode (no service runs, no game), and for a host
+bot that is started, the files its room would have: the proxy's status (the room made, a real player and a doll in it),
+its events, a day's log. The log holds invented private things (a player's name and number, a MAC, addresses), as a real
+server's does, so that the problem report made from this server has something to hide. Tests only."""
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.environ["MPOHOST_ROOT"]
+r = subprocess.run([sys.executable, os.path.join(HERE, "fake_systemctl")] + sys.argv[1:])
+units = [m.group(1) for a in sys.argv[1:] for m in [re.match(r"mpohost@(\d+)(?:\.service)?$", a)] if m]
+starts = any(c in sys.argv for c in ("start", "restart")) or ("enable" in sys.argv and "--now" in sys.argv)
+stops = any(c in sys.argv for c in ("stop", "disable"))
+with open(os.path.join(os.environ["FAKE_SYSTEMD_STATE"], "asked.log"), "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+for h in units if r.returncode == 0 else []:
+    run = "%s/var/lib/mpohost/bot%s/run" % (ROOT, h)
+    log = "%s/var/log/mpohost/bot%s" % (ROOT, h)
+    status = run + "/proxy/status.json"
+    env = "%s/etc/mpohost/bot%s.env" % (ROOT, h)
+    if starts and os.path.exists(env) and "WRONGACC" in open(env).read():     # SaveMGO refuses it: no room, and its code
+        os.makedirs(run + "/proxy", exist_ok=True)
+        with open(status, "w") as f:
+            json.dump({"created": False, "login_refused": "c0ffee01"}, f)
+        continue
+    if starts and os.path.exists(env) and "AWAYACC" in open(env).read() and "ROOM_LATER" not in os.environ:     # SaveMGO does not answer for 45 s, then it does
+        os.makedirs(run + "/proxy", exist_ok=True)
+        with open(status, "w") as f:
+            json.dump({"created": False, "upstream_down": True}, f)
+        subprocess.Popen(["sh", "-c", "sleep 45; exec \"$0\" \"$@\"", sys.executable, os.path.abspath(__file__), "start", "mpohost@%s" % h],
+                         env=dict(os.environ, ROOM_LATER="1"), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        continue
+    if starts and os.path.exists(status) and "login_refused" in open(status).read() and "ROOM_LATER" not in os.environ:
+        # the right account now: the old answer stays shown until the new start's proxy writes its own
+        subprocess.Popen(["sh", "-c", "sleep 4; exec \"$0\" \"$@\"", sys.executable, os.path.abspath(__file__), "start", "mpohost@%s" % h],
+                         env=dict(os.environ, ROOM_LATER="1"), start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        continue
+    if starts:
+        # (the first start of a host: nobody is there yet; from the second on a real player is)
+        seen = os.path.join(os.environ["FAKE_SYSTEMD_STATE"], "started_%s" % h)
+        real = {"70517": {"team": 0, "name": "REALPLAYER_X"}} if os.path.exists(seen) else {}
+        open(seen, "w").close()
+        os.makedirs(run + "/proxy", exist_ok=True)
+        os.makedirs(log, exist_ok=True)
+        with open(status, "w") as f:
+            json.dump({"host_id": 60423, "host_name": "TEST HOST", "plus": True, "created": True, "room_name": "TEST ROOM", "max_players": 6,
+                       "real_combat": False, "real_players": real,
+                       "dolls": {"0x6F000001": {"team": 1}}, "time": time.strftime("%Y-%m-%d %H:%M:%S.000")}, f, indent=1)
+        with open(run + "/proxy/events.jsonl", "a") as f:
+            for e in ({"event": "room_created", "name": "TEST ROOM", "host_id": 60423}, {"event": "real_joined", "id": 70517},
+                      {"event": "real_joined", "id": 70518, "name": "GONEPLAYER_Y"}, {"event": "real_left", "id": 70518},
+                      {"event": "doll_joined", "id": "0x6F000001", "name": "TEST_BOT_1"}):
+                f.write(json.dumps(dict({"t": round(time.time(), 3)}, **e)) + "\n")
+        now = time.gmtime()
+        with open("%s/%s.log" % (log, time.strftime("%Y-%m-%d", now)), "a") as f:
+            at = time.strftime("%Y-%m-%dT%H:%M:%S.000Z I ", now)
+            f.write(at + "host1 instance: identity inst 1 mac fa:cb:e2:95:2c:5b udp 5730 src any\n")
+            f.write(at + "REALPLAYER_X (70517) from 198.51.100.77:5730, lan 192.168.1.42, GONEPLAYER_Y left\n")
+            f.write(at + "KEPTLINE the room is in the lobby\n")
+    elif stops and os.path.exists(status):
+        os.remove(status)
+sys.exit(r.returncode)

@@ -1,0 +1,376 @@
+# MPO Host's desktop program built by GitHub (panel/build_linux.sh and panel/build.sh, as on a developer's machine):
+# the Linux program and the Windows program (cross-built with mingw-w64), each package with the server package as
+# server.tar.gz (host/make_package.sh: no game data, no game program). Nothing of the games is in the repository or in the
+# packages: the program reads the menu art and sounds from the owner's own disc at run time.
+#   - by hand (workflow_dispatch): build both, the self-test on Linux (every page and state,
+#     11 languages, 3 sizes), the problem report made of invented private data and searched, QUICK SETUP's GO and the live
+#     pages against a test server without a game (tests/panel/quick_server.sh); then on Windows, with the Windows program,
+#     the same (the test server in WSL) and a window start and close; the packages and the reports are the run's artifacts;
+#   A release published on GitHub starts nothing (since 23/12/2026): its packages are attached by hand.
+name: build
+
+on:
+  # by hand only since 22/12/2026: a run counts about 60 minutes of the account's monthly allowance, so it is started for a
+  # package, not at every push (gh workflow run build.yml --ref main)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # the pinned libraries of panel/build_linux.sh and panel/build.sh (the cache key changes with them)
+  DEPS_KEY: imgui-1.91.5_glfw-3.4_openssl-3.0.15_libssh2-1.11.1_gcc13_mingw13_nopaths
+
+jobs:
+  build:
+    name: Build (Linux, Windows)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    outputs:
+      packages: ${{ steps.packages.outcome }}
+      wslroot: ${{ steps.wslroot.outcome }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tools
+        run: |
+          # only Ubuntu's own packages are used: Microsoft's list on the runner is left out (21/12: it answered 403 and
+          # the update, so the whole build, failed)
+          sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/azure-cli*
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            build-essential cmake make perl git python3 zip cpio \
+            libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev libxext-dev libgl-dev \
+            g++-mingw-w64-x86-64-win32 gcc-mingw-w64-x86-64-win32 binutils-mingw-w64-x86-64 \
+            fonts-noto-cjk
+          gcc --version | head -n 1
+          x86_64-w64-mingw32-g++ --version | head -n 1
+
+      - name: Libraries (cached)
+        uses: actions/cache@v4
+        with:
+          path: panel/deps
+          key: deps-${{ runner.os }}-${{ env.DEPS_KEY }}
+
+      - name: Server package
+        run: bash host/make_package.sh --public --out "$RUNNER_TEMP/server" --label source      # (a label: the package gets its own hash)
+
+      - name: Linux program
+        run: SERVER_PKG="$RUNNER_TEMP/server" OUT="$PWD/out/linux" bash panel/build_linux.sh
+
+      - name: Windows program
+        run: SERVER_PKG="$RUNNER_TEMP/server" OUT="$PWD/out/windows" bash panel/build.sh
+
+      - name: The guides say what the program says, and whatever the server says has words
+        run: |
+          python3 tests/panel/check_guide.py out/linux/gen/i18n_table.inc
+          python3 tests/panel/check_server_words.py out/linux/gen/i18n_table.inc
+          python3 tests/panel/check_log_words.py
+
+      - name: No game data in the packages
+        run: |
+          set -euo pipefail
+          tar -tzf out/linux/MPO_Host_build-*_linux-*.tar.gz > "$RUNNER_TEMP/list.txt"
+          unzip -Z1 out/windows/MPO_Host_build-*_windows.zip >> "$RUNNER_TEMP/list.txt"
+          # what is inside the server package of each (server.tar.gz)
+          tar -xzOf out/linux/MPO_Host_build-*_linux-*.tar.gz 'MPO Host/server.tar.gz' | tar -tz > "$RUNNER_TEMP/server.txt"
+          unzip -p out/windows/MPO_Host_build-*_windows.zip 'MPO Host/server.tar.gz' | tar -tz | cmp - "$RUNNER_TEMP/server.txt"
+          grep -qx './install.sh' "$RUNNER_TEMP/server.txt"
+          cat "$RUNNER_TEMP/server.txt" >> "$RUNNER_TEMP/list.txt"
+          if grep -iE '\.(iso|cso|prx|pbp|bin|_zar|dar|qar|txp|sep|vag|at3)$|SAVEDATA|private/' "$RUNNER_TEMP/list.txt"; then
+            echo "::error::a package holds a file of the games"; exit 1
+          fi
+          wc -l < "$RUNNER_TEMP/list.txt"
+
+      # (at once, so they can be tried while the tests run; a release takes them only when every job passed)
+      - name: Packages
+        id: packages
+        uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            out/linux/MPO_Host_build-*_linux-*.tar.gz
+            out/windows/MPO_Host_build-*_windows.zip
+          if-no-files-found: error
+
+      - name: The test server's system for the Windows job (Ubuntu with sshd and python3, for WSL)
+        run: |
+          set -euo pipefail
+          docker run --name wslroot ubuntu:24.04 bash -c "apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends openssh-server python3 sudo >/dev/null && rm -rf /var/lib/apt/lists/*"
+          docker export wslroot | gzip -1 > "$RUNNER_TEMP/wsl-root.tar.gz"
+          ls -la "$RUNNER_TEMP/wsl-root.tar.gz"
+
+      - name: That system kept for the Windows job
+        id: wslroot
+        uses: actions/upload-artifact@v4
+        with:
+          name: wsl-test-root
+          path: ${{ runner.temp }}/wsl-root.tar.gz
+          retention-days: 1
+
+  linux:
+    name: Self-test and live pages on Linux
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.packages == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+
+      - name: Unpack
+        id: unpack
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/azure-cli*
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends openssh-server xvfb xauth libgl1-mesa-dri libglx-mesa0 fonts-noto-cjk >/dev/null
+          mkdir -p pc out
+          tar -xzf "$(find packages -name 'MPO_Host_build-*_linux-*.tar.gz' | head -n 1)" -C pc
+
+      - name: Problem report on Linux (invented private data, masked, then searched)
+        run: |
+          "pc/MPO Host/MPO-Host" --report-test out/report-linux
+          python3 tests/panel/check_report.py out/report-linux
+          python3 tests/panel/check_log_words.py "pc/MPO Host/MPO-Host"
+          python3 tests/panel/maps_test.py "pc/MPO Host/MPO-Host"        # SERVER's MAPS FROM A FOLDER, taken by the server's agent
+          mkdir -p out/first
+          HOME=$PWD/out/first XDG_CONFIG_HOME= LC_ALL=fr_CH.UTF-8 "pc/MPO Host/MPO-Host" --start-language | tee /dev/stderr | grep -qx en
+
+      # (from here on a failed test does not hide the results of the others: the job fails all the same)
+      - name: QUICK SETUP and the live pages on Linux (a test server without a game)
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          mkdir -p out/quick-linux
+          S=/srv/mpohost-test
+          sudo bash tests/panel/quick_server.sh start $S 2226
+          sudo install -m 0600 -o "$USER" $S/owner_key "$RUNNER_TEMP/owner_key"
+          sudo install -m 0644 $S/test.iso "$RUNNER_TEMP/test.iso"
+          export QSPW=CiPassw0rd
+          rc=0
+          xvfb-run -a -s "-screen 0 1920x1080x24" "pc/MPO Host/MPO-Host" --shots out/quick-linux/quick --quick root@127.0.0.1:2226 \
+            --key "$RUNNER_TEMP/owner_key" --trust --qs-account CIHOSTID7 --qs-password-env QSPW --qs-disc "$RUNNER_TEMP/test.iso" || rc=$?
+          cat out/quick-linux/quick/quick_report.txt
+          xvfb-run -a -s "-screen 0 1920x1080x24" "pc/MPO Host/MPO-Host" --shots out/quick-linux/live --live root@127.0.0.1:2226 \
+            --key "$RUNNER_TEMP/owner_key" --trust || rc=$?
+          cat out/quick-linux/live/layout_report.txt
+          python3 tests/panel/check_report.py --zip out/quick-linux/live/MPO_Host_report_*.zip CIHOSTID7 CiPassw0rd REALPLAYER_X GONEPLAYER_Y 70517 70518 60423 || rc=$?
+          python3 tests/panel/check_game_report.py "out/quick-linux/live/Game Report" "PLAYER 70518|GONEPLAYER_Y" || rc=$?
+          # once more, by a program without its settings: the Game Report's files go on, no line twice
+          cp -r "out/quick-linux/live/Game Report" "$RUNNER_TEMP/before"
+          xvfb-run -a -s "-screen 0 1920x1080x24" "pc/MPO Host/MPO-Host" --shots out/quick-linux/live --live root@127.0.0.1:2226 \
+            --key "$RUNNER_TEMP/owner_key" --trust > /dev/null || rc=$?
+          python3 tests/panel/check_game_report.py "out/quick-linux/live/Game Report" "PLAYER 70518|GONEPLAYER_Y" "$RUNNER_TEMP/before" || rc=$?
+          sudo bash tests/panel/quick_server.sh stop $S
+          exit $rc
+
+      - name: Self-test on Linux (every page and state, 11 languages, 3 sizes)
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        run: |
+          set -uo pipefail
+          xvfb-run -a -s "-screen 0 1920x1080x24" "pc/MPO Host/MPO-Host" --selftest out/selftest-linux
+          rc=$?
+          tail -n 1 out/selftest-linux/layout_report.txt
+          grep -E "CUT|OUT OF ITS AREA|OVERLAP" out/selftest-linux/layout_report.txt | head -n 20 || true
+          exit $rc
+
+      - name: Linux self-test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-linux
+          path: |
+            out/selftest-linux/layout_report.txt
+            out/selftest-linux/1280x720/en_*.png
+            out/quick-linux
+            out/report-linux
+          if-no-files-found: ignore
+
+  setup:
+    name: Setup as an owner meets it (Linux)
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.packages == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+
+      # root, sudo users, an expired password, a server that has a host or an older package, GO AGAIN; no game
+      - name: The program against a test server
+        run: |
+          set -euo pipefail
+          sudo rm -f /etc/apt/sources.list.d/*microsoft* /etc/apt/sources.list.d/azure-cli*
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends openssh-server xvfb xauth libgl1-mesa-dri libglx-mesa0 fonts-noto-cjk >/dev/null
+          mkdir -p pc
+          tar -xzf "$(find packages -name 'MPO_Host_build-*_linux-*.tar.gz' | head -n 1)" -C pc
+          sudo bash tests/panel/setup_test.sh "pc/MPO Host" /srv/setup-test 2227
+
+  windows:
+    name: Self-test and window on Windows
+    needs: build
+    if: ${{ !cancelled() && needs.build.outputs.packages == 'success' && needs.build.outputs.wslroot == 'success' }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - name: Line ends as in the repository (the test server's scripts run in WSL)
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            tests/panel
+            tests/hostops
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: wsl-test-root
+          path: wslroot
+
+      - name: Unpack
+        id: unpack
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem packages -Recurse -Filter 'MPO_Host_build-*_windows.zip' | Select-Object -First 1
+          Expand-Archive -Path $zip.FullName -DestinationPath unpacked
+          Get-ChildItem 'unpacked/MPO Host' | Format-Table Name, Length
+
+      - name: Self-test (every page and state, 11 languages, 3 sizes, Direct3D 11)
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'unpacked/MPO Host/MPO Host.exe').Path
+          $out = Join-Path $PWD 'selftest-windows'
+          $p = Start-Process -FilePath $exe -ArgumentList '--selftest', "`"$out`"" -PassThru -Wait
+          Write-Host "exit code: $($p.ExitCode)"
+          $report = Join-Path $out 'layout_report.txt'
+          if (!(Test-Path $report)) { Write-Host '::error::no layout_report.txt'; exit 1 }
+          Get-Content $report | Select-String -Pattern 'CUT|OUT OF ITS AREA|OVERLAP' | Select-Object -First 20
+          Get-Content $report -Tail 1
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+
+      - name: Problem report on Windows (invented private data, masked, then searched)
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'unpacked/MPO Host/MPO Host.exe').Path
+          $out = Join-Path $PWD 'report-windows'
+          $p = Start-Process -FilePath $exe -ArgumentList '--report-test', "`"$out`"" -PassThru -Wait
+          Write-Host "exit code: $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit $p.ExitCode }
+          python tests/panel/check_report.py $out
+          Start-Process -FilePath $exe -ArgumentList '--start-language' -RedirectStandardOutput language.txt -Wait
+          Get-Content language.txt
+          if ((Get-Content language.txt -Raw) -notmatch '^en\s*$') { Write-Host '::error::the first start is not in English'; exit 1 }
+
+      - name: QUICK SETUP and the live pages on Windows (the test server in WSL)
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        shell: pwsh
+        timeout-minutes: 25
+        run: |
+          $env:WSL_UTF8 = '1'
+          wsl --import mpotest C:\mpotest (Resolve-Path wslroot/wsl-root.tar.gz).Path --version 1
+          if ($LASTEXITCODE -ne 0) { Write-Host '::error::WSL did not take the test system'; exit 1 }
+          # (a WSL system ends with its last Windows-side process: one is kept)
+          $keep = Start-Process wsl -ArgumentList '-d', 'mpotest', '-u', 'root', '--', 'sleep', '3600' -PassThru -WindowStyle Hidden
+          $here = (wsl -d mpotest -u root -- wslpath -a ($PWD.Path -replace '\\', '/')).Trim()
+          wsl -d mpotest -u root -- bash "$here/tests/panel/quick_server.sh" start /srv/mpohost-test 2226
+          if ($LASTEXITCODE -ne 0) { wsl -d mpotest -u root -- cat /srv/mpohost-test/sshd.log; Write-Host '::error::no test server'; exit 1 }
+          New-Item -ItemType Directory -Force qs, quick-windows | Out-Null
+          wsl -d mpotest -u root -- cp /srv/mpohost-test/owner_key /srv/mpohost-test/test.iso "$here/qs/"
+          $exe = (Resolve-Path 'unpacked/MPO Host/MPO Host.exe').Path
+          $key = (Resolve-Path qs/owner_key).Path; $iso = (Resolve-Path qs/test.iso).Path
+          $env:QSPW = 'CiPassw0rd'
+          $rc = 0
+          $q = Join-Path $PWD 'quick-windows\quick'; $l = Join-Path $PWD 'quick-windows\live'
+          $p = Start-Process -FilePath $exe -PassThru -Wait -ArgumentList '--shots', "`"$q`"", '--quick', 'root@127.0.0.1:2226', '--key', "`"$key`"", '--trust', '--qs-account', 'CIHOSTID7', '--qs-password-env', 'QSPW', '--qs-disc', "`"$iso`""
+          Write-Host "--quick: exit code $($p.ExitCode)"; if ($p.ExitCode -ne 0) { $rc = 1 }
+          Get-Content "$q\quick_report.txt"
+          $p = Start-Process -FilePath $exe -PassThru -Wait -ArgumentList '--shots', "`"$l`"", '--live', 'root@127.0.0.1:2226', '--key', "`"$key`"", '--trust'
+          Write-Host "--live: exit code $($p.ExitCode)"; if ($p.ExitCode -ne 0) { $rc = 1 }
+          Get-Content "$l\layout_report.txt"
+          $zip = Get-ChildItem $l -Filter 'MPO_Host_report_*.zip' | Select-Object -First 1
+          if (!$zip) { Write-Host '::error::no problem report'; exit 1 }
+          python tests/panel/check_report.py --zip $zip.FullName CIHOSTID7 CiPassw0rd REALPLAYER_X GONEPLAYER_Y 70517 70518 60423
+          if ($LASTEXITCODE -ne 0) { $rc = 1 }
+          python tests/panel/check_game_report.py "$l\Game Report" "PLAYER 70518|GONEPLAYER_Y"
+          if ($LASTEXITCODE -ne 0) { $rc = 1 }
+          if ($rc) { wsl -d mpotest -u root -- tail -n 30 /srv/mpohost-test/sshd.log }
+          wsl -d mpotest -u root -- bash "$here/tests/panel/quick_server.sh" stop /srv/mpohost-test
+          Stop-Process -Id $keep.Id -Force -ErrorAction SilentlyContinue
+          exit $rc
+
+      - name: Window start and close
+        if: ${{ !cancelled() && steps.unpack.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path 'unpacked/MPO Host/MPO Host.exe').Path
+          $p = Start-Process -FilePath $exe -PassThru
+          $deadline = (Get-Date).AddSeconds(60)
+          do { Start-Sleep -Milliseconds 500; $p.Refresh() } until ($p.HasExited -or $p.MainWindowHandle -ne 0 -or (Get-Date) -gt $deadline)
+          if ($p.HasExited) { Write-Host "::error::the program ended at start (exit code $($p.ExitCode))"; exit 1 }
+          if ($p.MainWindowHandle -eq 0) { Write-Host '::error::no window within 60 s'; Stop-Process -Id $p.Id -Force; exit 1 }
+          $title = $p.MainWindowTitle
+          Write-Host "window: '$title'"
+          Start-Sleep -Seconds 5
+          $p.Refresh()
+          if ($p.HasExited) { Write-Host "::error::the program ended on its own (exit code $($p.ExitCode))"; exit 1 }
+          [void]$p.CloseMainWindow()
+          if (!$p.WaitForExit(30000)) { Write-Host '::error::the window did not close within 30 s'; Stop-Process -Id $p.Id -Force; exit 1 }
+          Write-Host "closed, exit code $($p.ExitCode)"
+          if ($p.ExitCode -ne 0) { exit 1 }
+          if ($title -notlike 'MPO Host*') { Write-Host "::error::unexpected window title '$title'"; exit 1 }
+
+      - name: Windows self-test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: selftest-windows
+          path: |
+            selftest-windows/layout_report.txt
+            selftest-windows/1280x720/en_*.png
+            quick-windows
+            report-windows
+          if-no-files-found: ignore
+
+  release:
+    name: Attach to the release
+    if: github.event_name == 'release'
+    needs: [build, linux, setup, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: packages
+
+      - name: SHA256SUMS and upload
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          set -euo pipefail
+          mkdir files
+          find packages -type f \( -name '*.tar.gz' -o -name '*.zip' \) -exec cp {} files/ \;
+          (cd files && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+          gh release upload "$TAG" files/* --clobber --repo "$GITHUB_REPOSITORY"

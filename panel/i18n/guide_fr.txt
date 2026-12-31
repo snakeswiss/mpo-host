@@ -1,0 +1,353 @@
+MPO HOST build 1.00 : LE GUIDE
+==============================
+
+MPO Host garde une partie de METAL GEAR SOLID PORTABLE OPS (MPO) ou PORTABLE OPS PLUS (MPO+) ouverte sur SaveMGO,
+jour et nuit, avec des bots (les DOLLS) qui remplissent les places vides.
+
+La partie ne tourne pas sur ton PC. Elle tourne sur un serveur : un ordinateur que tu loues au mois chez un hébergeur et
+qui reste toujours allumé. MPO Host, sur ton PC (Windows ou Linux), y installe tout et le commande à distance. Une fois
+la partie en ligne, tu peux éteindre ton PC : elle continue.
+
+Ce guide est celui de la version complète. La version publique, sur GitHub, n'a pas la partie privée : elle s'occupe d'un
+serveur où MPO Host est déjà installé, et ne peut pas installer un nouvel hôte.
+
+Tu n'as jamais loué de serveur ? Suis « DE A À Z », dans l'ordre. Il n'y a aucune commande à taper.
+
+    1. Démarrage rapide
+    2. Ce qu'il te faut
+    3. Quel serveur louer
+    4. De A à Z
+    5. Une partie privée d'abord, puis ouverte à tous
+    6. Au quotidien
+    7. Les dolls
+    8. Mettre à jour
+    9. Quand quelque chose ne va pas
+   10. Demander de l'aide
+   11. À savoir
+
+
+1. DÉMARRAGE RAPIDE
+-------------------
+1. Loue un serveur sous Ubuntu 24.04. L'hébergeur te donne une adresse et un mot de passe.
+2. Lance MPO Host. Il démarre en anglais ; pour le français : OPTIONS, LANGUAGE, « Français ». Ouvre INSTALLATION
+   RAPIDE, remplis les cases, puis GO.
+3. Attends TERMINÉ : L'HÔTE EST EN LIGNE. La partie est dans le lobby de SaveMGO.
+
+
+2. CE QU'IL TE FAUT
+-------------------
+- Un PC sous Windows 10 ou 11 (64 bits), ou sous Linux.
+- Un serveur loué (partie 3).
+- L'image de ton propre disque du jeu à héberger, MPO ou MPO+ : un fichier .iso ou .cso, version US, EU ou JP. Le serveur
+  construit et fait tourner le jeu à partir d'elle. MPO Host ne contient rien du jeu. Un seul disque, d'une seule
+  version, suffit pour un hôte. Nécessaire une seule fois : ton serveur garde le disque et la sauvegarde. Ensuite, tu
+  peux ranger les fichiers.
+- Une sauvegarde de ce jeu, faite avec ce même disque, après la première mission. C'est un dossier dont le nom commence
+  par l'identifiant du disque, par exemple ULUS10290001, avec un fichier PARAM.SFO dedans. Il se trouve dans :
+      PSP       : PSP\SAVEDATA sur la carte mémoire
+      PPSSPP    : PSP\SAVEDATA dans le dossier de PPSSPP (souvent Documents\PPSSPP)
+  Il vaut mieux avoir au moins 4 recrues dans une équipe : chaque doll a alors 4 soldats.
+- Un compte SaveMGO pour l'hôte, et pour lui seul. Ne prends pas ton compte de joueur : SaveMGO n'accepte qu'une
+  connexion par compte, l'hôte et toi vous vous déconnecteriez l'un l'autre.
+
+Le compte de l'hôte, en trois étapes. Un compte SaveMGO se crée dans le jeu, nulle part ailleurs.
+
+1. Sur ta PSP, PPSSPP ou MPO sur PC, réglés pour SaveMGO, commence une NOUVELLE partie du jeu à héberger, à part de la
+   tienne. Joue la première mission et sauvegarde : le mode en ligne s'ouvre après.
+2. Va en ligne (INFRASTRUCTURE), accepte les conditions, puis CREATE ACCOUNT au lieu de te connecter. Choisis :
+      un ID et un mot de passe    16 signes au plus, MAJUSCULES et chiffres seulement
+      un nom de joueur            celui que les autres verront pour l'hôte ; il ne doit pas déjà exister
+   Note l'ID et le mot de passe, puis quitte le mode en ligne : la connexion de ce compte est pour l'hôte.
+3. Dans MPO Host, INSTALLATION RAPIDE demande cet ID et ce mot de passe. Rien d'autre du compte.
+
+Quelle sauvegarde donner ? La tienne, celle avec laquelle tu joues : elle a des recrues, et les soldats des dolls sont
+faits à partir d'elles (au mieux 4 ou plus dans une équipe). La nouvelle partie ne sert qu'à créer le compte, garde-la.
+Le serveur fait une copie de la sauvegarde que tu donnes et en retire tous les comptes, le tien aussi ; à chaque
+démarrage, l'hôte tape lui-même l'ID et le mot de passe du compte que tu as créé pour lui. Ta sauvegarde ne change pas.
+
+
+3. QUEL SERVEUR LOUER
+---------------------
+Un serveur (on dit aussi VPS) avec :
+
+- Ubuntu 24.04. C'est le seul système sur lequel le programme du jeu a été testé. Sous Ubuntu 22.04 et Debian 12, MPO
+  Host te le dit et installe quand même. Il refuse tout autre système, avant de rien changer.
+- Un processeur x86-64 (AMD ou Intel). Pas ARM.
+- 2 cœurs, 4 Go de mémoire et 10 Go de disque libres. Avec 4 cœurs et 8 Go, il en tient le double.
+- Une adresse IPv4 publique.
+
+Combien de salles ? Chaque hôte et chaque doll est un jeu entier, et un cœur en tient 4 :
+      2 cœurs, 4 Go    8 jeux    1 salle complète (l'hôte et 4 dolls), ou 2 avec 3 dolls chacune
+      4 cœurs, 8 Go    16 jeux   3 salles complètes
+Au-delà, le jeu ralentit pour tout le monde : MPO Host s'arrête avant. Les vrais joueurs jouent sur leur propre machine,
+ils ne comptent pas.
+
+Le lieu compte : plus le serveur est près des joueurs, plus le jeu est fluide. Pour des joueurs d'Europe, prends
+l'Allemagne ou la Finlande ; pour l'Amérique et le Japon, l'ouest des États-Unis.
+
+Exemples chez Hetzner. Les noms et les prix sont ceux de septembre 2026, hors taxes ; ils peuvent avoir changé, vérifie
+sur leur site. Compte environ 0,50 EUR par mois en plus pour l'IPv4.
+
+    CX23    Allemagne, Finlande            2 cœurs, 4 Go     8 jeux    5,49 EUR par mois
+    CX33    Allemagne, Finlande            4 cœurs, 8 Go    16 jeux    8,49 EUR par mois
+    CPX21   États-Unis (est ou ouest)      3 cœurs, 4 Go    12 jeux    37,49 USD par mois
+
+Tout autre hébergeur convient s'il propose ce qui est écrit plus haut.
+
+Tu as déjà un serveur avec MGO1 Host ? Le plus simple est d'en louer un second, du même modèle et au même endroit, et de
+laisser MGO1 tourner sur le premier. Choisis Ubuntu 24.04, et suis la suite comme pour un premier serveur : MPO Host fait
+tout à partir de l'adresse et du mot de passe.
+Si tu préfères reprendre l'ancien : l'hébergeur y réinstalle Ubuntu 24.04 (chez Hetzner : page du serveur, « Rebuild »).
+Tout ce qui s'y trouve disparaît, l'adresse reste, et MPO Host te demande de faire confiance à sa nouvelle clé. Sans
+réinstaller, MPO Host te demande d'abord s'il doit arrêter MGO1 Host : un petit serveur ne porte pas les deux.
+
+
+4. DE A À Z
+-----------
+
+ÉTAPE 1 : louer le serveur (exemple avec Hetzner)
+
+Les boutons et les menus sont ceux de Hetzner en septembre 2026 ; ils peuvent être un peu différents aujourd'hui.
+
+1. Sur hetzner.com, choisis Cloud et crée un compte. Il faut un moyen de paiement.
+2. Dans la Cloud Console, crée un projet, ouvre-le, puis « Add Server ».
+3. Choisis :
+      Location   : Falkenstein, Nuremberg ou Helsinki pour l'Europe
+      Image      : Ubuntu 24.04
+      Type       : Shared vCPU, x86 (Intel/AMD), par exemple CX23. Pas « Arm64 ».
+      Networking : laisse « Public IPv4 » coché
+      SSH keys   : rien. Hetzner t'envoie alors le mot de passe par e-mail.
+   Laisse le reste comme il est, puis crée le serveur.
+4. Note deux choses :
+      l'ADRESSE du serveur, quatre nombres séparés par des points, sur sa page dans la Cloud Console ;
+      le MOT DE PASSE de l'utilisateur « root », dans l'e-mail.
+5. Pare-feu de l'hébergeur : si tu n'en ajoutes pas, il n'y a rien à faire. Si ton hébergeur en a un, autorise en entrée,
+   depuis partout :
+      TCP 22                 pour MPO Host
+      UDP 5730 à 5733        pour les joueurs (5730 pour l'hôte 1, 5731 pour l'hôte 2, et ainsi de suite)
+   Le pare-feu du serveur lui-même est réglé par l'installation. Chez toi, sur ta box, il n'y a rien à ouvrir.
+
+ÉTAPE 2 : lancer MPO Host
+
+1. Décompresse tout le dossier où tu veux, par exemple sur le Bureau. Ne lance pas le programme depuis le .zip. Laisse les
+   fichiers ensemble : server.tar.gz, à côté du programme, est ce qui part sur le serveur.
+2. Lance « MPO Host.exe » (Windows) ou « MPO-Host » (Linux).
+   Windows peut afficher « Windows a protégé votre ordinateur », parce que le programme n'est pas signé : clique sur
+   « Informations complémentaires », puis « Exécuter quand même ».
+3. Le programme démarre en anglais. Pour le français : OPTIONS, LANGUAGE, « Français » (11 langues). Il s'en souvient.
+   Les noms de ce guide sont ceux du programme en français.
+
+ÉTAPE 3 : INSTALLATION RAPIDE
+
+1. LE SERVEUR LOUÉ
+      ADRESSE             l'adresse du serveur
+      UTILISATEUR         root (certains hébergeurs donnent un autre nom, souvent ubuntu)
+      AUTHENTIFICATION    MOT DE PASSE, sauf si tu utilises une clé SSH
+      MOT DE PASSE        celui de l'hébergeur
+   Sur un serveur neuf, ce mot de passe doit souvent être changé à la première connexion. Dans ce cas l'étape 2 s'arrête
+   et une case apparaît, NOUVEAU MOT DE PASSE DU SERVEUR, avec un mot de passe déjà proposé. Note-le (ou tape le tien),
+   puis RELANCER : le programme le donne au serveur et continue.
+
+2. L'HÔTE
+      JEU                             MPO ou MPO+. Seuls les joueurs de ce jeu peuvent rejoindre.
+      ID DU COMPTE                    celui que tu as créé dans le jeu pour l'hôte
+      MOT DE PASSE DU COMPTE          son mot de passe
+      MOT DE PASSE DE LA SALLE (FACULTATIF)
+                                      un mot de passe que tes amis devront taper. Vide : la salle est ouverte à tous.
+                                      15 caractères au plus : majuscules, chiffres et signes, sans espace.
+      IMAGE DU DISQUE                 CHOISIR, puis ton fichier .iso ou .cso
+      VOTRE SAUVEGARDE (DOSSIER)      CHOISIR LE DOSSIER, puis le dossier de la sauvegarde (par exemple ULUS10290001)
+   Le programme dit aussitôt, sous chacune de ces deux cases, si le disque et la sauvegarde sont les bons.
+
+3. GO.
+
+4. Une fenêtre montre la clé du serveur, une longue suite de lettres et de chiffres. C'est normal la première fois :
+   FAIRE CONFIANCE. Le programme s'en souvient et te prévient si elle change un jour.
+
+Les étapes passent ensuite l'une après l'autre de EN ATTENTE à EN COURS, puis FAIT :
+
+      1. CONNEXION AU SERVEUR
+      2. SA CLÉ, L'AUTHENTIFICATION
+      3. INSTALLER LE PROGRAMME HÔTE      la plus longue (voir plus bas)
+      4. L'HÔTE ET SON COMPTE
+      5. VOTRE SAUVEGARDE (CELLE DE L'HÔTE)
+      6. RÉGLAGES DE LA PARTIE
+      7. LES DOLLS                        4 dolls, forts dès le départ (niveau 9), le niveau automatique activé
+      8. DÉMARRER L'HÔTE
+      9. L'HÔTE EN LIGNE                  1 à 3 minutes : le jeu démarre et crée sa salle
+
+L'étape 3 envoie ton image de disque et montre où elle en est : la durée dépend de ta connexion. La première fois, le
+serveur doit aussi construire le programme du jeu à partir de ton disque : compte environ une demi-heure. Le programme
+affiche le pourcentage et le temps écoulé. Laisse-le ouvert et le PC allumé pendant ce temps.
+
+Si une étape est en ÉCHEC, le programme dit pourquoi en rouge et quoi faire. Corrige, puis RELANCER : il reprend où il
+faut. Si SaveMGO refuse le compte de l'hôte, il s'arrête tout de suite et reprend au compte une fois celui-ci corrigé.
+
+À la fin : TERMINÉ : L'HÔTE EST EN LIGNE. Le TABLEAU DE BORD s'ouvre.
+
+ÉTAPE 4 : rejoindre la partie
+
+Avec ta PSP, PPSSPP ou MPO sur PC, réglés pour SaveMGO, et avec TON compte de joueur (pas celui de l'hôte) : le menu en
+ligne du jeu (INFRASTRUCTURE), le lobby, rejoindre une partie, puis la tienne dans la liste. Elle porte le NOM DE L'HÔTE.
+Si la salle a un mot de passe (un cadenas dans la liste), le jeu ouvre un écran pour le taper, puis tu choisis ton équipe.
+
+L'hôte ne joue pas, et les dolls t'attendent dans la salle : le premier y entre 1 à 2 minutes après son ouverture, les
+autres un par un juste après. Ils se mettent à jouer dès que tu es là.
+
+
+5. UNE PARTIE PRIVÉE D'ABORD, PUIS OUVERTE À TOUS
+-------------------------------------------------
+Pour essayer entre amis, remplis MOT DE PASSE DE LA SALLE (FACULTATIF) dans INSTALLATION RAPIDE avant GO. La salle est
+alors privée dès son premier démarrage. Si une salle s'ouvrait sans ton mot de passe, l'hôte la fermerait aussitôt.
+
+Pour l'ouvrir à tous plus tard :
+1. Page CRÉER UNE PARTIE : RETIRER LE MOT DE PASSE, sous la case MOT DE PASSE.
+2. Page TABLEAU DE BORD : NOUVELLE SALLE. Les joueurs présents sont déconnectés ; la nouvelle salle arrive dans le lobby
+   1 à 3 minutes plus tard.
+
+Pour mettre ou changer un mot de passe : page CRÉER UNE PARTIE, MOT DE PASSE, puis ENREGISTRER ET RELANCER.
+
+
+6. AU QUOTIDIEN
+---------------
+TABLEAU DE BORD       L'état de l'hôte : EN LIGNE, DÉMARRAGE ou HORS LIGNE, et pourquoi. NOUVELLE SALLE, ARRÊTER L'HÔTE,
+                      DÉMARRER L'HÔTE.
+HÔTES                 Jusqu'à 4 hôtes sur un serveur, chacun avec son propre compte SaveMGO, MPO et MPO+ côte à côte.
+                      AJOUTER L'HÔTE en ajoute un.
+JOUEURS               Qui joue, en direct. EXPULSER, LISTE NOIRE, LISTE BLANCHE (partie 11).
+DOLLS                 Partie 7.
+ÉDITEUR DE DOLLS      Composer l'équipe d'un doll toi-même.
+CRÉER UNE PARTIE      Tous les réglages du CREATE GAME du jeu : nom, mot de passe, cartes et règles, durées, armes.
+                      ENREGISTRER : pour la prochaine salle. ENREGISTRER ET RELANCER : maintenant.
+GAME REPORT           Ce qui se passe dans la partie, avec l'heure. Il se garde aussi tout seul sur ton PC, un fichier par
+                      jour, dans Documents\MPO Host\Game Report.
+JOURNAL               Ce que fait l'hôte, les journaux de chaque jour (avec une RECHERCHE) et les rapports de problème.
+                      ENREGISTRER écrit la journée entière dans Documents\MPO Host\Logs. LIGNES TECHNIQUES : utiles
+                      seulement à qui t'aide.
+COMPTE DE L'HÔTE      Changer le compte SaveMGO de l'hôte.
+RÉSEAU                Les serveurs du jeu. N'y touche pas pour jouer sur SaveMGO.
+SERVEUR               La connexion, l'installation, la mise à jour, HÔTES ET DOLLS AU PLUS, CARTES PERSONNALISÉES, le
+                      redémarrage quotidien. CONTRÔLER CE SERVEUR dit d'un coup ce qui va et ce qui ne va pas.
+OPTIONS               La langue, la taille, les sons, tes images de disque (elles donnent aussi au programme les décors et
+                      les sons des menus du jeu).
+
+La salle est NON CLASSÉE au départ (MODE VR) : aucune statistique ne part chez SaveMGO. En MODE COMBAT RÉEL, elle est
+classée : les résultats des vrais joueurs comptent, et leurs soldats tués et non sauvés sont perdus. Les résultats des
+dolls ne partent jamais.
+
+Les cartes personnalisées (MPO+ seulement) : l'hôte prend lui-même celles de SaveMGO quand il y en a une dans ses cartes.
+Pour jouer entre amis sur tes propres cartes, avant qu'elles soient chez SaveMGO : page SERVEUR, CARTES D'UN DOSSIER
+(un dossier ou un .zip), LES ENVOYER AU SERVEUR, puis CARTES DE : LES MIENNES. Tes amis doivent avoir les mêmes cartes.
+
+Si la salle se perd (coupure, redémarrage de SaveMGO), l'hôte en refait une tout seul. Il redémarre aussi avec le serveur.
+
+Tout le serveur, en bas de la page SERVEUR : REDÉMARRER LE SERVEUR (les hôtes reviennent tout seuls, le programme te le
+montre) et RETIRER MPO HOST, avec ou sans tes réglages, comptes et sauvegardes.
+
+Pour arrêter de payer : supprime le serveur chez ton hébergeur. ARRÊTER L'HÔTE ne suffit pas, un serveur loué se paie même
+sans hôte en marche.
+
+
+7. LES DOLLS
+------------
+- Ce sont les bots de l'hôte. Ils n'ont pas besoin de compte SaveMGO.
+- Une salle a 6 places. L'hôte ne joue pas et n'en prend aucune ; une reste toujours libre pour un vrai joueur. Avec un
+  vrai joueur dans la salle il y a donc 4 dolls au plus, avec deux joueurs 3, avec trois 2. Un joueur entre tout de suite ;
+  quand la salle se remplit, le dernier doll arrivé laisse sa place.
+- Petites salles : avec un maximum de 5 joueurs, un vrai joueur seul a 3 dolls ; avec 4, deux ; avec 3, un ; avec 2, aucun.
+- L'hôte peut jouer aussi, à la place d'un doll : page SERVEUR ou CRÉER UNE PARTIE, HÔTE SEULEMENT, puis relancer l'hôte.
+- Tant qu'aucun vrai joueur n'est là, les dolls attendent dans la salle sans se battre : aucune mort, aucun point. En
+  DEATHMATCH, les manches passent et les cartes changent ; dans les règles par équipes, la salle reste sur sa première
+  carte jusqu'à ce qu'un joueur arrive.
+- Page DOLLS : leur nombre, leur force (niveau 1 à 10, ou automatique : ils partent forts, montent contre un joueur plus fort
+  et descendent contre un plus faible, entre le NIVEAU LE PLUS BAS et LE PLUS HAUT), leur équipe, leur nom
+  et des ordres (suivre un joueur, défendre, se cacher...).
+- Ils s'appellent SAVEMGO_BOT_1, SAVEMGO_BOT_2 et ainsi de suite. Tu peux les renommer : le doll sort et revient avec son
+  nouveau nom. Le commentaire de la salle est exactement ce que tu tapes dans CRÉER UNE PARTIE.
+- EXPULSÉ : le doll a été sorti de la salle ; sa place reste vide jusqu'à ce que tu le fasses revenir.
+  UNITÉ REFUSÉE : une arme ou un soldat de son équipe est interdit par tes réglages.
+
+
+8. METTRE À JOUR
+----------------
+1. Décompresse la nouvelle version de MPO Host dans un nouveau dossier et lance-la. Tes serveurs et tes comptes gardés sur
+   ce PC y sont déjà.
+2. Connecte-toi (page SERVEUR). Si le serveur n'a pas la même version, le programme affiche PROGRAMME DU SERVEUR PAS À
+   JOUR : METTRE À JOUR L'HÔTE.
+Les réglages, les comptes, la sauvegarde, les dolls et les listes restent. La partie de chaque hôte redémarre.
+
+
+9. QUAND QUELQUE CHOSE NE VA PAS
+--------------------------------
+Le TABLEAU DE BORD dit pourquoi l'hôte n'est pas en ligne.
+
+PAS DE RÉPONSE du serveur
+      Vérifie l'adresse, que le serveur est allumé chez l'hébergeur et que TCP 22 n'est pas bloqué. Un serveur tout neuf
+      met une minute ou deux à répondre.
+
+AUTHENTIFICATION REFUSÉE
+      Vérifie l'utilisateur et le mot de passe. Copie le mot de passe depuis l'e-mail au lieu de le retaper, sans espace
+      avant ni après.
+
+« SaveMGO a refusé le compte de l'hôte »
+      L'ID du compte ou le mot de passe est faux (majuscules et chiffres), ou SaveMGO est en panne. Essaie ce compte dans
+      le jeu. Avec un hôte déjà installé : page COMPTE DE L'HÔTE.
+
+« SaveMGO ne répond pas »
+      Rien à faire : l'hôte réessaie tout seul.
+
+« Le port UDP 5730 est fermé » (dans le jeu : Error P519)
+      Le pare-feu de l'hébergeur bloque les joueurs. Autorise ce port en entrée, UDP, depuis partout, puis
+      DÉMARRER L'HÔTE.
+
+« Le port UDP 5730 est utilisé par un autre programme »
+      Souvent un second serveur de jeu sur la même machine ; le JOURNAL le nomme. Arrête-le, l'hôte réessaie tout seul.
+
+Dans le jeu : Error P1059 en rejoignant la partie
+      La dernière place libre vient d'être prise. Attends une demi-minute et rejoins la partie à nouveau : un bot sort
+      pour faire de la place.
+
+« Pas assez de place sur le serveur »
+      Prends un serveur avec plus de disque.
+
+« Le serveur est trop lent »
+      Il fait tourner trop de jeux à la fois. Le programme dit combien de dolls retirer.
+
+L'hôte est EN LIGNE, mais je ne vois pas la partie
+      Tu dois jouer au même jeu : une partie MPO+ n'apparaît pas dans MPO. Regarde dans la liste des parties :
+      la recherche rapide ne montre pas toujours une salle aux réglages très changés.
+
+Aucun doll n'arrive
+      Le premier entre 1 à 2 minutes après l'ouverture de la salle. Page DOLLS : leur nombre, et ce qu'ils attendent.
+
+
+10. DEMANDER DE L'AIDE
+----------------------
+1. Note l'heure et ce que tu as vu : la carte, la règle, le nom du doll.
+2. Page JOURNAL (ou À PROPOS) : ENREGISTRER UN RAPPORT DE PROBLÈME. Le fichier va dans Documents\MPO Host\Reports.
+3. Envoie ce fichier avec ta note à la personne qui t'aide. Le programme ne l'envoie à personne lui-même.
+
+Les comptes, les mots de passe, les adresses et les noms des joueurs y sont masqués. Ta sauvegarde et ton image de disque
+n'y sont jamais. Ne les envoie pas non plus à part.
+
+
+11. À SAVOIR
+------------
+Ce qui a été essayé, et ce qui ne l'a pas été :
+- La plupart des essais ont été faits avec un lobby d'essai. Les premières salles sur SaveMGO datent du 23 décembre 2026.
+- La salle avec ses réglages, un doll qui la rejoint, l'hôte et le doll qui jouent : essayés sur les six disques (MPO et
+  MPO+, US, EU et JP).
+- EXPULSER un joueur (page JOUEURS) : essayé sur les six disques.
+- LISTES AUTOMATIQUES : éteintes au départ ; allume-les sur la page JOUEURS. Un joueur de la LISTE NOIRE est expulsé
+  (essayé sur MPO+ US et MPO EU) ; avec LISTE BLANCHE SEULE, tout joueur qui n'y est pas l'est aussi (essayé sur MPO+ US).
+  Compte environ une minute et demie après son arrivée. Sur les autres disques, tu peux déjà remplir les listes, elles
+  n'expulsent encore personne.
+
+Sécurité :
+- Le programme ne parle qu'à ton serveur, par une connexion chiffrée (SSH).
+- Les mots de passe que tu lui dis de garder sont chiffrés sur ton PC.
+- Le mot de passe SaveMGO de l'hôte est aussi sur ton serveur, dans un fichier que seul l'administrateur du serveur peut
+  lire. C'est une raison de plus de lui donner un compte à lui seul.
+- Ne donne à personne le mot de passe du serveur.
+
+SaveMPO est un projet de fans, non commercial, sans lien avec Konami.

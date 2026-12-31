@@ -1,0 +1,301 @@
+#!/usr/bin/env python3
+"""A systemctl stand-in for machines without systemd as PID 1 (this development container, the install test in a fake
+prefix). Test only; never installed on a server.
+
+State in $FAKE_SYSTEMD_STATE (a folder): <unit>.enabled, <unit>.pid, <unit>.exit. Two modes:
+  FAKE_SYSTEMD_RUN=0 (default): record only (is-active answers from the recorded state; start marks it active).
+  FAKE_SYSTEMD_RUN=1: start really runs the unit's ExecStartPre / ExecStart as a background process group with the
+     unit file's Environment= and EnvironmentFile= (in its own session, its output appended to <unit>.log), %i
+     replaced; stop sends SIGTERM to the group (then SIGKILL after TimeoutStopSec, 10 s without one); is-active looks at the process. Restart=
+     is honoured for always / on-failure (RestartSec, RestartPreventExitStatus) by a small watcher process. User= is
+     ignored (the tests run as root or as the caller) unless FAKE_SYSTEMD_USER=1: then a unit with User= runs as that
+     user, as systemd does (test_service_user.sh).
+Unit files are read from $MPOHOST_SYSTEMD_DIR (default /etc/systemd/system). Commands: is-active [--quiet], is-enabled
+[--quiet], start, stop, restart, enable [--now], disable [--now], daemon-reload, status, list (all units' states).
+"""
+import os
+import re
+import shlex
+import signal
+import subprocess
+import sys
+import time
+
+STATE = os.environ.get("FAKE_SYSTEMD_STATE", "/tmp/fake-systemd")
+UNITS = os.environ.get("MPOHOST_SYSTEMD_DIR", "/etc/systemd/system")
+RUN = os.environ.get("FAKE_SYSTEMD_RUN", "0") == "1"
+
+
+def unit_name(u):
+    return u if "." in u else u + ".service"
+
+
+def f(u, ext):
+    return os.path.join(STATE, unit_name(u) + "." + ext)
+
+
+def unit_file(u):
+    u = unit_name(u)
+    p = os.path.join(UNITS, u)
+    inst = ""
+    if not os.path.exists(p) and "@" in u:
+        base, rest = u.split("@", 1)
+        inst = rest.rsplit(".", 1)[0]
+        p = os.path.join(UNITS, base + "@." + rest.rsplit(".", 1)[1])
+    elif "@" in u:
+        inst = u.split("@", 1)[1].rsplit(".", 1)[0]
+    return p, inst
+
+
+def parse_unit(u):
+    p, inst = unit_file(u)
+    if not os.path.exists(p):
+        return None
+    env, files, pre, start, restart, rsec, prevent, user, nice = {}, [], [], None, "no", 5.0, set(), None, 0
+    for line in open(p):
+        s = line.strip().replace("%i", inst).replace("%%", "%")
+        if s.startswith("Environment="):
+            for kv in shlex.split(s[len("Environment="):]):
+                k, _, v = kv.partition("=")
+                env[k] = v
+        elif s.startswith("EnvironmentFile="):
+            files.append(s[len("EnvironmentFile="):])
+        elif s.startswith("ExecStartPre="):
+            pre.append(s[len("ExecStartPre="):])
+        elif s.startswith("ExecStart="):
+            start = s[len("ExecStart="):]
+        elif s.startswith("User=") and os.environ.get("FAKE_SYSTEMD_USER") == "1":
+            user = s[len("User="):]
+        elif s.startswith("Nice="):
+            nice = int(s[len("Nice="):])
+        elif s.startswith("Restart="):
+            restart = s[len("Restart="):]
+        elif s.startswith("RestartSec="):
+            rsec = float(s[len("RestartSec="):])
+        elif s.startswith("RestartPreventExitStatus="):
+            prevent = {int(x) for x in s.split("=", 1)[1].split()}
+    for ef in files:
+        opt = ef.startswith("-")
+        ef = ef.lstrip("-")
+        if not os.path.exists(ef):
+            if opt:
+                continue
+            return {"error": "missing EnvironmentFile " + ef}
+        for line in open(ef):
+            s = line.strip()
+            if s and not s.startswith("#") and "=" in s:
+                k, _, v = s.partition("=")
+                v = v.strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in "\"'":
+                    v = v[1:-1]
+                env[k.strip()] = v
+    return {"env": env, "nice": nice, "pre": pre, "start": start, "restart": restart, "rsec": rsec, "prevent": prevent, "user": user}
+
+
+def as_user(name):
+    """Popen's arguments to run a unit as its User= (none without one)."""
+    if not name:
+        return {}
+    import pwd
+    p = pwd.getpwnam(name)
+    return {"user": p.pw_uid, "group": p.pw_gid, "extra_groups": []}
+
+
+def pid_of(u):
+    try:
+        pid = int(open(f(u, "pid")).read().strip())
+        os.kill(pid, 0)
+        st = open("/proc/%d/stat" % pid).read().rsplit(")", 1)[1].split()[0]
+        return pid if st != "Z" else None
+    except (OSError, ValueError):
+        return None
+
+
+def active(u):
+    if RUN:
+        return pid_of(u) is not None
+    return os.path.exists(f(u, "active"))
+
+
+def watcher(u, spec):
+    """The unit's process and its restarts (Restart=): runs in its own session as the group leader's parent."""
+    env = dict(os.environ)
+    if spec["user"]:
+        import pwd
+        env.update(HOME=pwd.getpwnam(spec["user"]).pw_dir, USER=spec["user"], LOGNAME=spec["user"])
+    env.update(spec["env"])
+    log = open(f(u, "log"), "ab", buffering=0)
+    stopping = {"v": False}
+
+    def term(*_):
+        stopping["v"] = True
+        if child["p"] and child["p"].poll() is None:
+            try:
+                os.killpg(child["p"].pid, signal.SIGTERM)
+            except OSError:
+                try:
+                    child["p"].terminate()
+                except OSError:
+                    pass
+    child = {"p": None}
+    signal.signal(signal.SIGTERM, term)
+    while True:
+        try:
+            # the unit's own Nice=, 0 without one, whoever asked for the start: systemd starts a service from PID 1. Before (run
+            # priv1b) a service had the caller's: 5 of the run's script and 5 of the agent, more than its game was to get
+            os.setpriority(os.PRIO_PROCESS, 0, spec["nice"])
+        except OSError:
+            pass
+        for cmd in spec["pre"]:
+            bare = cmd.lstrip("-+")                      # "+": as root, whatever User= says
+            pre = subprocess.Popen(["/bin/sh", "-c", bare.replace("$$", "$")], env=env, stdout=log, stderr=log,
+                                   **as_user(None if "+" in cmd[:len(cmd) - len(bare)] else spec["user"]))
+            child["p"] = pre
+            pre.wait()
+            if stopping["v"]:
+                return
+        child["p"] = subprocess.Popen(shlex.split(spec["start"]), env=env, stdout=log, stderr=log, stdin=subprocess.DEVNULL,
+                                      start_new_session=True, **as_user(spec["user"]))
+        t0 = time.time()
+        while child["p"].poll() is None:
+            try:
+                child["p"].wait(1)
+            except subprocess.TimeoutExpired:
+                if stopping["v"] and time.time() - t0 > 0:
+                    pass
+        rc = child["p"].returncode
+        open(f(u, "exit"), "w").write(str(rc))
+        log.write(("[fake_systemctl] %s exited %s\n" % (u, rc)).encode())
+        if stopping["v"]:
+            return
+        again = rc not in spec["prevent"] and (spec["restart"] == "always" or (spec["restart"] == "on-failure" and rc != 0))
+        if not again:
+            return
+        time.sleep(spec["rsec"])
+        if stopping["v"]:
+            return
+
+
+def start(u):
+    if active(u):
+        return 0
+    if not RUN:
+        open(f(u, "active"), "w").close()
+        return 0
+    spec = parse_unit(u)
+    if not spec or not spec.get("start"):
+        sys.stderr.write("Unit %s not found or has no ExecStart%s.\n" % (unit_name(u), (": " + spec["error"]) if spec and spec.get("error") else ""))
+        return 5
+    pid = os.fork()
+    if pid == 0:
+        os.setsid()
+        devnull = os.open(os.devnull, os.O_RDWR)
+        for fd in (0, 1, 2):
+            os.dup2(devnull, fd)
+        for fd in range(3, 256):
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        try:
+            watcher(u, spec)
+        finally:
+            os._exit(0)
+    open(f(u, "pid"), "w").write(str(pid))
+    return 0
+
+
+def stop(u):
+    if not RUN:
+        try:
+            os.unlink(f(u, "active"))
+        except OSError:
+            pass
+        return 0
+    pid = pid_of(u)
+    if pid:
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+        try:
+            m = re.search(r"^TimeoutStopSec=(\d+)", open(os.path.join(UNITS, re.sub(r"@.*\.", "@.", unit_name(u)))).read(), re.M)
+        except OSError:
+            m = None
+        for _ in range(10 * (int(m.group(1)) if m else 10)):
+            if pid_of(u) is None:
+                break
+            time.sleep(0.1)
+        if pid_of(u):
+            try:
+                os.killpg(pid, signal.SIGKILL)
+            except OSError:
+                pass
+    try:
+        os.unlink(f(u, "pid"))
+    except OSError:
+        pass
+    return 0
+
+
+def main(argv):
+    os.makedirs(STATE, exist_ok=True)
+    args = [a for a in argv if a not in ("--quiet", "--no-block", "--no-pager", "-q")]
+    quiet = "--quiet" in argv or "-q" in argv
+    if not args:
+        return 1
+    c, units = args[0], args[1:]
+    now = "--now" in units
+    units = [u for u in units if not u.startswith("--")]
+    with open(os.path.join(STATE, "calls.log"), "a") as lg:
+        lg.write("%.3f %s\n" % (time.time(), " ".join(argv)))
+    if c == "is-active":
+        a = [active(u) for u in units]
+        if not quiet:
+            print("\n".join("active" if x else "inactive" for x in a))     # one line per unit, as systemctl
+        return 0 if any(a) else 3
+    if c == "is-enabled":
+        e = all(os.path.exists(f(u, "enabled")) for u in units)
+        if not quiet:
+            print("enabled" if e else "disabled")
+        return 0 if e else 1
+    if c == "start":
+        return max([start(u) for u in units] or [0])
+    if c == "stop":
+        for u in units:
+            stop(u)
+        return 0
+    if c == "restart":
+        for u in units:
+            stop(u)
+            start(u)
+        return 0
+    if c == "enable":
+        for u in units:
+            open(f(u, "enabled"), "w").close()
+            if now:
+                start(u)
+        return 0
+    if c == "disable":
+        for u in units:
+            try:
+                os.unlink(f(u, "enabled"))
+            except OSError:
+                pass
+            if now:
+                stop(u)
+        return 0
+    if c in ("daemon-reload", "reset-failed"):
+        return 0
+    if c in ("status", "list"):
+        names = sorted({n.rsplit(".", 1)[0] for n in os.listdir(STATE) if n.endswith((".pid", ".active", ".enabled"))})
+        for n in (units or names):
+            print("%s %s %s" % (unit_name(n), "active" if active(n) else "inactive",
+                                "enabled" if os.path.exists(f(n, "enabled")) else "disabled"))
+        return 0
+    sys.stderr.write("fake_systemctl: %s not supported\n" % c)
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,1154 @@
+#!/usr/bin/env python3
+"""mpohost-run: the processes of one host bot or one doll, started by mpohost.sh / mpodoll.sh (their systemd units),
+watched, masked and logged (the project's notes).
+
+  mpohost-run host <N>     host bot N: its doll gate (127.0.<b>.7), its lobby proxy (127.0.<b>.9: dolls invisible to
+                           SaveMGO; unranked rooms send no statistics, ranked Real Combat rooms the real players' only,
+                           HOSTNET.md), its game instance driven to a room made from its game file (brain.run, the host
+                           bot's menu path), then the host watch.
+  mpohost-run doll <n>     doll n, as the manager started it (/var/lib/mpohost/doll<n>/start.json): its game instance
+                           on a fresh copy of its template save (its unit restored), logged in to its host's doll gate,
+                           joining its host's room, played by its brain (brain.run) at its level.
+
+Every line of every child goes through the mask (the host's account id and password, the room password) before it
+reaches the journal (stdout), the daily log and a problem report. Exit codes (the units and mpohost.sh read them):
+  0  stopped, or a restart was asked          4  the host's game ended a stalled battle (BRAIN.md 6 rule 3): a new room
+  5  the custom maps its room had to leave out are here, and no player is in it: a new room
+  1  a setting is missing (said once)         6  the lobby proxy ended (the host's lobby connection with it)
+  2  its room was lost (no room for 30 s)     70 the game instance failed (its runtime gave up restarting it)
+  3  doll: out of soldiers (BRAIN.md 6 rule 2); host: no room of its own (its brain gave up on the way, or none within HOST_WATCH_MIN, 25 minutes)
+"""
+import collections
+import json
+import os
+import resource
+import shlex
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import threading
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from mpohostlib import config as C  # noqa: E402
+from mpohostlib import dolls as D  # noqa: E402
+from mpohostlib import firewall as FW  # noqa: E402
+from mpohostlib import gamefile as G  # noqa: E402
+from mpohostlib import logs as L  # noqa: E402
+from mpohostlib import own  # noqa: E402
+from mpohostlib import mask as M  # noqa: E402
+from mpohostlib import paths as P  # noqa: E402
+from mpohostlib import scenario as SC  # noqa: E402
+from mpohostlib import stages as ST  # noqa: E402
+from mpohostlib import table as T  # noqa: E402
+from mpohostlib import units as UN  # noqa: E402
+from mpohostlib.util import Fail, read_json, read_text, write_json, write_atomic, now_ms, day_utc  # noqa: E402
+
+PY = sys.executable or "python3"
+STOP = threading.Event()
+
+
+class Run:
+    def __init__(self, source, sec):
+        self.source, self.sec = source, sec
+        self.tail = collections.deque(maxlen=300)
+        self.children = []
+        self.lock = threading.Lock()
+
+    def say(self, text, level="I"):
+        line = L.write(self.source, text, level, self.sec)
+        m = M.redact(text, self.sec)
+        print(m, flush=True)
+        with self.lock:
+            self.tail.append((line or m).rstrip("\n"))
+
+    def child(self, tag, argv, env=None, cwd=None):
+        """A child process in its own process group, its output masked line by line."""
+        p = subprocess.Popen(argv, env=env, cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, start_new_session=True)
+        p.tag = tag
+        self.children.append(p)
+
+        def pump():
+            for raw in iter(p.stdout.readline, b""):
+                text = raw.decode("utf-8", "replace").rstrip()
+                if text:
+                    self.say("%s: %s" % (tag, text))
+        threading.Thread(target=pump, daemon=True).start()
+        return p
+
+    def stop_all(self, grace=10.0):
+        """The game first (its lobby connection closes and the proxy notes the room's end), then the proxy, then the
+        gate: each SIGTERM, then SIGKILL after `grace` seconds."""
+        for p in reversed(self.children):
+            if p.poll() is None:
+                try:
+                    os.killpg(p.pid, signal.SIGTERM)
+                except OSError:
+                    pass
+            t0 = time.monotonic()
+            while p.poll() is None and time.monotonic() - t0 < grace:
+                time.sleep(0.1)
+            if p.poll() is None:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except OSError:
+                    pass
+            if p.tag == "game":
+                time.sleep(1.0)          # the proxy's status loop writes the room's end (every 0.5 s)
+
+    def report(self, name, reason, extra=None):
+        """A problem report: /var/log/mpohost/crash/<source>_<UTC time>_<reason>.txt (masked)."""
+        d = os.path.join(P.LOGS, "crash")
+        try:
+            os.makedirs(d, exist_ok=True)
+            path = os.path.join(d, "%s_%s_%s.txt" % (self.source, time.strftime("%Y-%m-%dT%H-%M-%S", time.gmtime()), reason))
+            with self.lock:
+                lines = list(self.tail)
+            head = ["source %s" % self.source, "reason %s" % reason, "what %s" % name,
+                    "version %s" % (read_text(os.path.join(P.HOME, "VERSION"), "") or "").strip()]
+            for k, v in (extra or {}).items():
+                head.append("%s %s" % (k, M.redact(json.dumps(v) if not isinstance(v, str) else v, self.sec)))
+            write_atomic(path, "\n".join(head + ["----"] + lines) + "\n", 0o640)
+            self.prune_reports(d)
+        except OSError:
+            pass
+
+    @staticmethod
+    def prune_reports(d, keep=40):
+        fs = sorted((os.path.getmtime(os.path.join(d, f)), f) for f in os.listdir(d) if f.endswith(".txt"))
+        cut = time.time() - P.KEEP_DAYS * 86400
+        for i, (t, f) in enumerate(fs):
+            if t < cut or i < len(fs) - keep:
+                try:
+                    os.unlink(os.path.join(d, f))
+                except OSError:
+                    pass
+
+
+def event(h, kind, a="", b="", c=""):
+    path = os.path.join(P.bot_events(h), day_utc() + ".jsonl")
+    try:
+        own.append(path, json.dumps({"t": now_ms(), "type": kind, "a": a, "b": b, "c": c}, separators=(",", ":")) + "\n")
+    except OSError:
+        pass
+
+
+WHY = {"reason": ""}
+
+
+def why(key, *args):
+    """What the program shows the owner for this end of the host (HOSTOPS 1.2, `reason`)."""
+    WHY["reason"] = "@" + "|".join([key] + [str(a) for a in args])
+
+
+def ended(h, code):
+    """How the host ended last: its state in the program while its service is not running (agent host_state)."""
+    try:
+        write_json(os.path.join(P.bot_state(h), "last_end.json"), {"t": now_ms(), "code": code, "reason": WHY["reason"]}, 0o644)
+    except OSError:
+        pass
+
+
+def loop_addr(srv, h, last):
+    return "127.0.%d.%d" % (C.ival(srv, "LOOPBACK_BASE", 0) + h, last)
+
+
+def net_ini(path, gate, gate_port, stun, stun_port, web, web_port, update, title):
+    write_atomic(path, """; %s (written by mpohost-run)
+[Network]
+Preset = Custom
+LogLevel = 1
+
+[Custom]
+GateHost = %s
+GatePort = %d
+StunHost = %s
+StunPort = %d
+WebHost = %s
+WebPort = %d
+InfoHost = %s
+InfoPort = %d
+UpdateUrl = %s
+PolicySuffix = _savempo
+ForceHttp = 1
+WebTls = 0
+LoginFlag = 1
+SkipInfraDns = 1
+
+[Client]
+UdpPortOffset = -1
+UdpBindAny = 1
+KeepaliveGuard = 1
+KeepaliveGuardAfter = 50
+PortMapping = 0
+""" % (title, gate, gate_port, stun, stun_port, web, web_port, web, web_port, update), 0o644)
+
+
+OWN_STUN_IP = "127.0.0.2"             # the doll gate's STUN server (hostnet/dollgate.py: base + 4), on this machine alone
+
+
+def own_stun(h, srv):
+    """(address, port) of this host's own STUN server when it answers, else None. The doll gate has it for the dolls; the host's game uses it
+    when the server has its public address on its own card. There the game compares the port it believes to have with the one a STUN server
+    names, and stops with P519 (status 0x50) when they differ, however open the port is: on a second host's port always, and on the first
+    rented server on 5730 itself. With an address that is not its own it does not compare (0x90, as in every test here), and
+    whether the port is open has been asked outside just before (port_ask)."""
+    base = C.ival(srv, "DOLLGATE_PORT_BASE", 5900) + 10 * (h - 1)
+    ask = b"\0\1\0\0" + os.urandom(16)
+    end = time.monotonic() + 10
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.settimeout(0.5)
+        while time.monotonic() < end:
+            try:
+                s.sendto(ask, (OWN_STUN_IP, base + 4))
+                if s.recvfrom(2048)[0][4:20] == ask[4:20]:
+                    return OWN_STUN_IP, base + 4
+            except OSError:
+                time.sleep(0.2)
+    return None
+
+
+def program(srv):
+    p = srv.get("PROGRAM") or ""
+    if p:
+        return p
+    for x in ("mpo-host", "mpo-test"):
+        q = os.path.join(P.HOME, "bin", x)
+        if os.path.isfile(q):
+            return q
+    return os.path.join(P.HOME, "bin", "mpo-host")
+
+
+def game_program(srv, env):
+    """(the program brain.run starts, env): mpo-host runs through /opt/mpohost/libexec/mpo-host with this server's MAC
+    prefix (install.sh draws /etc/mpohost/mac_prefix once; the instance number is the last byte)."""
+    exe = program(srv)
+    wrap = os.path.join(P.HOME, "libexec", "mpo-host")
+    prefix = (read_text(os.path.join(P.CONF, "mac_prefix"), "") or "").strip()
+    if os.path.basename(exe) == "mpo-host" and prefix and os.path.isfile(wrap):
+        return wrap, dict(env, MPOHOST_HOST_PROGRAM=exe, MPOHOST_MAC_PREFIX=prefix)
+    return exe, env
+
+
+def py_env(srv):
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.path.join(P.HOME, "py") + (":" + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+    env["MPOHOST_LIB"] = os.path.join(P.HOME, "py")
+    for k in ("MPO_CIPHER_TABLE", "MPO_NAVSERVE", "MPO_NAV_STAGES", "MPO_NET_TOOLS"):
+        if srv.get(k):
+            env[k] = srv[k]
+    env.setdefault("MPO_NAVSERVE", os.path.join(P.HOME, "bin", "navserve"))
+    env.setdefault("MPO_NAV_STAGES", os.path.join(P.STATE, "nav", "stages"))
+    for k in ("HOST_ACCOUNT_ID", "HOST_ACCOUNT_PASSWORD"):
+        env.pop(k, None)
+    return env
+
+
+def wait_listen(addr, port, timeout):
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout and not STOP.is_set():
+        try:
+            with socket.create_connection((addr, port), 0.5):
+                return True
+        except OSError:
+            time.sleep(0.25)
+    return False
+
+
+def brain_log(srv):
+    """The size of a member's own log (decisions.jsonl): lean on a server, every event and a record every 10 s, turned
+    over at BRAIN_LOG_MB with two old files kept (BRAIN_LOG=full to look into a fault: 72 to 103 MB a day)."""
+    text = read_text(os.path.join(P.HOME, "py", "brain", "run.py"), "") or ""
+    a = []
+    if "'--log'" in text or '"--log"' in text:
+        a += ["--log", "full" if srv.get("BRAIN_LOG") == "full" else "lean"]
+    if "--log-mb" in text and str(srv.get("BRAIN_LOG_MB") or "").isdigit():
+        a += ["--log-mb", str(srv["BRAIN_LOG_MB"])]
+    return a
+
+
+def nice_of(srv, key, default):
+    """The game's niceness from server.env, but never below this service's own: only root may lower it, and the runtime of
+    another user ends when it tries (`Exception occurred in preexec_fn`, seen in run priv1b)."""
+    return max(C.ival(srv, key, default), os.getpriority(os.PRIO_PROCESS, 0) if os.geteuid() else -20)
+
+
+def nice_note(srv, key, default):
+    """For the log at every start: the niceness asked, the one this service has and the lowest it may take (RLIMIT_NICE), the one
+    given. (Run priv1b: the tests' stand-in for systemd gave the service its caller's niceness, 10, and the game was to get 5.)"""
+    lim = resource.getrlimit(resource.RLIMIT_NICE)[0]
+    low = -20 if not os.geteuid() or lim == resource.RLIM_INFINITY else max(-20, 20 - lim)
+    return "priority: the game asks %d (%s), this service has %d and may go down to %d: the game gets %d" % (
+        C.ival(srv, key, default), key, os.getpriority(os.PRIO_PROCESS, 0), min(low, os.getpriority(os.PRIO_PROCESS, 0)), nice_of(srv, key, default))
+
+
+def disc_and_save(srv, disc):
+    iso = os.path.join(srv["DISC_DIR"], disc + ".iso")
+    save = os.path.join(srv.get("SAVES_DIR") or os.path.join(P.STATE, "saves"), disc)
+    return iso, save
+
+
+# ---- host ------------------------------------------------------------------------------------------------------------
+
+def custom_maps(srv, h, disc, settings, run, R):
+    """SaveMGO's own maps in the rotation (stages.py): their files fetched when the server's have changed, a mesh for each,
+    and one without them taken out of this room's rotation (never out of the owner's file). The set's folder for host and dolls, ""
+    without custom maps, None when no map is left to play."""
+    want = ST.custom_of(settings["rotation"])
+    if not want:
+        return ""
+    for w in T.plugin_warnings(settings["rotation"]):
+        R.say("mpohost: %s is in the rotation: players on a PSP or PPSSPP with SaveMGO's plugin %d load another map there" % (
+            T.map_name(int(w.split("|")[1])), T.PLUGIN_VERSION), "W")
+    doing = os.path.join(run, "doing.json")        # what the program shows while nothing of the game runs yet (agent host_state)
+    before = [True]
+
+    def say(text, level="I", code="", *args):
+        R.say("mpohost: " + text, level)
+        if code.startswith("@st_"):
+            before[0] and write_json(doing, {"say": "|".join([code] + [str(a) for a in args])}, 0o644)
+        elif code:
+            event(h, "maps", code.lstrip("@"), "|".join(str(a) for a in args))
+    only = len(want) == len({m for _, m in settings["rotation"]})
+    r = ST.fetch(srv, disc, want, say, limit_s=ST.LONG_S if only else None)
+    settings_all = settings["rotation"]
+    out = ST.unusable(r["dir"], disc, settings_all, srv, say)
+    settings["rotation"] = [g for g in settings["rotation"] if g[1] not in out]
+    if r["name"]:
+        ST.keep(run, r["name"])
+    ST.prune([os.path.basename(x) for x in (ST.kept(P.bot_run(k)) for k in C.hosts()) if x])
+    before[0] = False
+    ready = os.path.join(run, "maps_ready")        # maps that this room had to leave out can be played now (watch_host)
+    try:
+        os.unlink(ready)
+    except OSError:
+        pass
+    if out or r["state"] == "late":
+        def done(folder, asked=[list(x) for x in settings_all]):  # noqa: B006
+            now_out = ST.unusable(folder, disc, asked, srv, build=False)
+            if set(out) - set(now_out):
+                write_atomic(ready, "%d\n" % len(set(out) - set(now_out)))
+        ST.later(srv, disc, want, say, done=done)
+    try:
+        os.unlink(doing)
+    except OSError:
+        pass
+    if not settings["rotation"]:
+        R.say("mpohost: host %d: none of the rotation's maps can be played yet: no room is made" % h, "E")
+        return None
+    return r["dir"]
+
+
+def run_host(h):
+    srv = C.server()
+    C.room_over(h)
+    env = os.environ
+    acc, pw = env.get("HOST_ACCOUNT_ID", ""), env.get("HOST_ACCOUNT_PASSWORD", "")
+    settings, warns, text = C.load_settings(h)
+    sec = ([acc] if acc else [], [x for x in (pw, settings.get("password")) if x])
+    R = Run("bot%d" % h, sec)
+    game, disc = C.host_game(h)
+    if not acc or not pw:
+        R.say("mpohost: host %d has no SaveMGO account (HOST_ACCOUNT_ID, HOST_ACCOUNT_PASSWORD in %s)" % (h, P.bot_env(h)), "E")
+        why("st_no_account")
+        return 1
+    if not disc:
+        R.say("mpohost: host %d has no disc (HOST_DISC in %s)" % (h, P.bot_env(h)), "E")
+        why("st_no_disc")
+        return 1
+    iso, save = disc_and_save(srv, disc)
+    exe = program(srv)
+    for what, path in (("disc image", iso), ("game program", exe), ("save (a game-made save of this disc)", save)):
+        if not os.path.exists(path):
+            R.say("mpohost: host %d: its %s %s is missing" % (h, what, path), "E")
+            why("st_no_disc" if path == iso else "st_failed", *([] if path == iso else [what]))
+            return 1
+    test_build = os.path.basename(exe) != "mpo-host"
+    # mpo-host answers each keyboard by its field from a file (HOST_KEYBOARD_FILE, the project's notes); the test build
+    # types one text (MPO_NATIVEUI_OSK) into every keyboard. HOST_KEYBOARD_SPLIT=0 for an mpo-host older than
+    # that build.
+    split = not test_build and str(srv.get("HOST_KEYBOARD_SPLIT") or "1") == "1"
+    if pw != acc and not split:
+        R.say("mpohost: host %d: the host program types one text into every keyboard of the log-in, so the account's "
+              "password must be its id (the test build, or HOST_KEYBOARD_SPLIT=0)" % h, "E")
+        return 1
+    run = P.bot_run(h)
+    # the previous room's folder is kept as run.prev (its proxy's events and logs, for a look after a restart)
+    shutil.rmtree(run + ".prev", ignore_errors=True)
+    if os.path.isdir(run):
+        os.rename(run, run + ".prev")
+        try:
+            os.unlink(os.path.join(run + ".prev", "keyboard"))
+        except OSError:
+            pass
+    for d in (run, os.path.join(run, "proxy"), os.path.join(run, "gate")):
+        os.makedirs(d, exist_ok=True)
+    write_atomic(os.path.join(run, "started"), str(int(time.time())))
+    write_atomic(os.path.join(run, "game.src"), text if text is not None else G.format_file(settings, h), 0o640)
+    for w in warns:
+        R.say("mpohost: game file: %s" % w, "W")
+    maps_dir = custom_maps(srv, h, disc, settings, run, R)
+    if maps_dir is None:
+        why("st_no_map")
+        return 3                # tried again: what was loaded stays, the rest is asked for at the next start
+    ranked = G.ranked(settings)
+    write_json(os.path.join(run, "settings.json"), G.proxy_settings(settings, str(srv.get("HOST_ONLY", "1")) == "1"), 0o640)
+    sc_path = os.path.join(run, "host_room.json")
+    sc, plan = SC.host_scenario(settings, disc)
+    SC.write(sc, sc_path)
+    write_json(os.path.join(run, "plan.json"), plan)
+    short = UN.members_short(settings, disc)
+    if short:
+        R.say("mpohost: host %d: the room asks units of %d soldiers or more (MEMBER RESTRICTION) and the host's save holds "
+              "%d in a team: the game refuses such a room; lower it in the game file or give a save with more recruits "
+              "(save-add)" % ((h,) + short), "E")
+        why("w_member_restrict", *short)
+        return 1
+    n = UN.host_uniques(settings, disc)
+    if n:
+        R.say("mpohost: host %d: the room admits no unique characters and the host's own team still holds %d: the game refuses such "
+              "a room; admit them in the game file (UNIQUE CHARACTER, ADD) or give a save with more recruits (save-add)" % (h, n), "E")
+        why("w_unique_team", n)
+        return 1
+    if settings.get("password_fault"):
+        R.say("mpohost: host %d: %s: no room is made, it would be open to everyone; give it again in the program" % (
+            h, settings["password_fault"]), "E")
+        why("st_settings_stop", "password")
+        return 8
+    port = C.host_port(h)
+    inst = C.ival(srv, "INSTANCE_BASE", 0) + C.instance_of_port(port)
+    px_addr, gate_addr = loop_addr(srv, h, 9), loop_addr(srv, h, 7)
+    net = C.network(srv)
+    upd = srv.get("UPDATE_URL") or "http://mgo2pc.com/files/mpo/"
+    two = (read_json(port_file(h), {}) or {}).get("stun2") or ""         # port_ask: which STUN server answers
+    stun = next((x for x in C.stun_list(net["stun2"], net["stun2_port"]) if x[0] == two), (net["stun"], net["stun_port"]))
+    net_ini(os.path.join(run, "mpo_net.src.ini"), px_addr, 5731, stun[0], stun[1], net["web"], net["web_port"],
+            upd, "host %d: gate = its lobby proxy %s, which relays to %s:%d" % (h, px_addr, net["gate"], net["gate_port"]))
+    R.say("mpohost: host %d, %s %s, UDP %d (instance %d), %s room, %s, %s preset; program %s; version %s" % (
+        h, game, disc, port, inst, "ranked (REAL COMBAT)" if ranked else "unranked (VR)",
+        T.rule_name(plan["rule"], game), plan["preset_name"], os.path.basename(exe),
+        (read_text(os.path.join(P.HOME, "VERSION"), "") or "").strip()))
+    R.say("mpohost: host %d: %s" % (h, nice_note(srv, "NICE_HOST", 5)))
+    if plan["not_applied"]:
+        R.say("mpohost: the host's CREATE GAME path does not apply: %s" % ", ".join(plan["not_applied"]), "W")
+    if plan.get("not_menu"):
+        R.say("mpohost: not a value of the game's menu (the game shows its own instead): %s" % ", ".join(
+            "%s %s" % (k, settings["values"][k]) for k in plan["not_menu"]), "W")
+    shut = port_shut(R, h, srv, port, net)
+    if shut:
+        return shut
+    pe = py_env(srv)
+    cfg = C.load_dolls(h)
+    C.names_files(h, cfg, srv)
+    event(h, "start", str(port), "ranked" if ranked else "unranked", plan["preset_name"])
+    # the doll gate (host/mpo-dollgate, HOSTNET.md: 127.0.0.1, ports 5900 + 10 x (host - 1) .. + 5)
+    if str(srv.get("DOLLGATE", "1")) != "0":
+        cmd = srv.get("DOLLGATE_CMD") or "%s %s" % (PY, os.path.join(P.HOME, "mpo-dollgate"))
+        argv = shlex.split(cmd)
+        gargs = argv + ["serve", "--host-port", str(port)] + C.gate_args(h, srv)
+        gargs += C.weapon_args(srv, net, disc)
+        if all(os.path.exists(x) or shutil.which(x) for x in argv[:2] if x.startswith("/")):
+            R.child("gate", gargs, env=pe)
+            if str(srv.get("HOST_OWN_STUN", "1")) != "0" and (read_json(port_file(h), {}) or {}).get("nat") is False:
+                stun = own_stun(h, srv)
+                if stun:
+                    net_ini(os.path.join(run, "mpo_net.src.ini"), px_addr, 5731, stun[0], stun[1], net["web"], net["web_port"], upd,
+                            "host %d: gate = its lobby proxy %s, which relays to %s:%d; STUN = its doll gate" % (h, px_addr, net["gate"], net["gate_port"]))
+                    R.say("mpohost: host %d: its game asks this server's own test server (STUN) for its port; the port itself was asked outside, above" % h)
+                else:
+                    R.say("mpohost: host %d: the doll gate's test server (STUN) does not answer: its game asks %s" % (h, net["stun"]), "W")
+        else:
+            R.say("mpohost: no doll gate (%s): the dolls cannot join this room" % cmd, "W")
+    # the lobby proxy (hostnet/proxy.py): dolls invisible to SaveMGO, statistics as the room's kind, the seats
+    keep = 1 if (str(srv.get("DOLL_KEEP_SEAT", "1")) != "0" and cfg["seat_for_player"]) else 0
+    if keep and str(srv.get("DOLL_KEEP_SEATS", "")).strip().isdigit():
+        keep = max(1, int(srv["DOLL_KEEP_SEATS"]))      # tests: more seats kept stand for a smaller room
+    pargs = [PY, "-B", "-m", "hostnet.proxy", "--upstream-gate", "%s:%d" % (net["gate"], net["gate_port"]),
+             "--listen", px_addr, "--gate-port", "5731", "--run-dir", os.path.join(run, "proxy"),
+             "--mirror", os.path.join(P.bot_state(h), "dollgate_mirror.json"), "--mirror-public-ip", "127.0.0.1",
+             "--names", C.names_path(h), "--seat-dir", C.seats_dir(h), "--keep-seat", str(keep)]
+    if ranked:
+        pargs.append("--ranked")
+    if str(srv.get("DOLL_PLAY_ALONE", "0")) == "1":
+        pargs.append("--play-alone")
+    if str(srv.get("HOST_SHOWN", "1")) == "1":
+        pargs.append("--show-host")         # a HOST-ONLY room: the host stands in the lobby's lists (hostnet/lobbyfilter.py, A61)
+    pargs += ["--host-settings", os.path.join(run, "settings.json")]
+    proxy = R.child("proxy", pargs, env=pe)
+    if not wait_listen(px_addr, 5731, 15):
+        R.say("mpohost: the lobby proxy did not open %s:5731" % px_addr, "E")
+        R.stop_all()
+        return 6
+    # the host's game
+    hl = C.ival(env, "HOST_LEVEL", 5)
+    gexe, pe = game_program(srv, pe)
+    bargs = [PY, "-B", "-m", "brain.run", "--name", os.path.basename(P.host_inst(h)), "--number", str(inst), "--boot", iso, "--disc", disc,
+             "--run-root", run, "--binary", gexe, "--net-ini", os.path.join(run, "mpo_net.src.ini"), "--fixture", save,
+             "--graphics", srv.get("HOST_GRAPHICS") or srv.get("GRAPHICS", "null"),
+             "--nice", str(nice_of(srv, "NICE_HOST", 5)), "--scenario", sc_path, "--host", "yes",
+             "--level", str(max(hl, cfg["ranked_floor"]) if ranked else hl), "--doll-names",
+             ",".join([D.name_prefix()] + [sl["name"] for sl in cfg["slots"]]), "--max-shots", "0",
+             "--names-file", C.names_path(h)] + brain_log(srv)
+    if ranked or env.get("HOST_AUTO", "0") == "1":
+        bargs += ["--auto", "--lo", str(cfg["ranked_floor"] if ranked else 1), "--hi", "10"]
+    # the owner's black and white lists (the host's brain ejects on join and re-reads the file on change)
+    C.write_lists_file(h)
+    run_py = read_text(os.path.join(P.HOME, "py", "brain", "run.py"), "") or ""
+    # who is in the room by the lobby's word (hostnet/seats.py room.json); the brain writes their names beside it, players.json,
+    # for the proxy, the Game Report and the masks of a problem report: the lobby itself gives only their numbers
+    if "--room-file" in run_py:
+        bargs += ["--room-file", os.path.join(C.seats_dir(h), "room.json")]
+    # EJECT PLAYER by name, on the discs where it is proven (config.KICK_DISCS); the brain refuses it without this option
+    if (C.kick_ok(h) or C.lists_ok(h)) and "--allow-kick" in run_py:
+        bargs.append("--allow-kick")
+    if C.lists_ok(h) and "--lists-file" in run_py:
+        bargs += ["--lists-file", C.lists_path(h)]
+    elif any(C.lists_read(h)):
+        R.say("mpohost: host %d: %s" % (h, C.LISTS_OFF_TEXT), "W")      # the brain gets no list at all
+    if maps_dir:
+        bargs += ["--maps", maps_dir]
+    if not test_build:
+        bargs.append("--channel")       # mpo-host: the brain channel (shared memory), the project's notes
+    if srv.get("HOST_EXTRA_ARGS"):
+        bargs += shlex.split(srv["HOST_EXTRA_ARGS"])
+    if not split:
+        # the test build types one text into every keyboard; in its environment, not on a command line everyone may read
+        pe = dict(pe, MPO_NATIVEUI_OSK=acc)
+    if split:
+        # the keyboard answers, root of the run only (0600): read once by mpo-host before the boot, never logged; the
+        # account stays out of every process environment (py_env drops it)
+        kb = os.path.join(run, "keyboard")
+        write_atomic(kb, "".join("%s=%s\n" % (k, v.replace("\n", " ")) for k, v in (
+            ("HOST_ACCOUNT_ID", acc), ("HOST_ACCOUNT_PASSWORD", pw), ("HOST_ROOM_NAME", G.game_text(settings["name"])),
+            ("HOST_ROOM_COMMENT", G.game_text(G.room_comment(settings))),
+            ("HOST_ROOM_PASSWORD", settings.get("password") or ""))), 0o600)
+        pe = dict(pe, HOST_KEYBOARD_FILE=kb)
+    pe = dict(pe, MPO_HOST_HOLD_SLOW="1" if C.hold_slow(srv) else "0")        # the project's notes; the host's game alone, never a doll's
+    host = R.child("game", bargs, env=pe, cwd=os.path.join(P.HOME, "py"))
+    code = watch_host(R, h, host, proxy, srv, plan)
+    if STOP.is_set():
+        host_leaves(R, h, host, C.ival(srv, "HOST_LEAVE_TIMEOUT_S", 15))
+    R.stop_all()
+    try:
+        os.unlink(os.path.join(run, "keyboard"))         # read once at the start: not kept with the run's files
+    except OSError:
+        pass
+    if code in (2, 6, 70):
+        R.report("host %d" % h, {2: "lost", 6: "lobby", 70: "crash"}[code],
+                 {"proxy": C.proxy_status(h), "plan": plan})
+    event(h, "exit", str(code), EXIT_WORDS.get(code, ""))
+    return code
+
+
+EXIT_WORDS = {0: "stopped or restart asked", 1: "a setting is missing", 2: "its room was lost", 3: "no room in time",
+              4: "it ended a stalled battle: a new room", 5: "its custom maps are here: a new room", 7: "its room had other settings", 8: "it waits for the owner",
+              9: "its port cannot be used", 10: "its log-in was refused", 6: "the lobby proxy ended", 70: "the game instance failed"}
+
+
+# the rows without which a room is not the owner's at all: such a room is closed at once, whoever is in it
+MUST_ROWS = ("password", "mode", "max_players")
+WRONG_TIMES = 3                  # rooms made wrong in a row, then: these rows, no new room; another row, the room stays
+
+
+def differing_rows(h, px, plan):
+    """The rows the room was made with otherwise than the game file asks (names only). The lobby proxy compares every row
+    of the game's own message (hostnet/lobbyfilter.py compare_settings); a value the game's menu does not offer is not
+    counted (the game puts its own there, plan's not_menu). Without its answer: the few facts its status has, and a
+    password counts as missing, since nobody saw it."""
+    s = C.room_settings(h, C.host_game(h)[0])
+    if px.get("settings_ok") is not None:
+        rows = [str(k) for k in px.get("differ") or []]
+    else:
+        rows = ["password"] if s.get("password") else []
+        if px.get("max_players") is not None and C.max_players(px, s) != int(s["values"].get("max_players", 6)):
+            rows.append("max_players")
+        if px.get("flags") is not None and (px["flags"] ^ G.server_flags(s)) & 0x0004:
+            rows.append("mode")
+        if px.get("room_name") and px["room_name"].rstrip() != G.game_text(s["name"]).rstrip():
+            rows.append("name")
+    return [k for k in rows if k not in (plan.get("not_menu") or [])]
+
+
+def check_room(R, h, px, plan):
+    """The room the game made against the game file. The lobby keeps each host's last Create Game settings, and CREATE
+    GAME opens on what the lobby answers: the proxy puts the game file there at every start (run/settings.json), so a
+    wrong room means that this did not work. Returns None (the room stays) or the code its host ends with: 7 the room is
+    closed and a new one tried, 8 closed for good until the owner starts the host. Rows are said, never a value."""
+    mark = os.path.join(P.bot_state(h), "settings_wrong.json")
+    rows = differing_rows(h, px, plan)
+    if not rows:
+        R.say("mpohost: host %d: the room has the game file's settings%s" % (h, " (not in the game's message: %s)" % ", ".join(
+            px["not_compared"]) if px.get("not_compared") else ""))
+        try:
+            os.unlink(mark)
+        except OSError:
+            pass
+        return None
+    n = int((read_json(mark, {}) or {}).get("n", 0)) + 1
+    real = len(px.get("real_players") or {})
+    must = [k for k in rows if k in MUST_ROWS]
+    code = (8 if n >= WRONG_TIMES else 7) if must else None if real or n >= WRONG_TIMES else 7
+    said = {7: "it is closed and made again", 8: "it is closed, and the host waits for the owner",
+            None: "it stays open: %s" % ("a real player is in it" if real else "a new one was made wrong as well")}[code]
+    R.say("mpohost: host %d: the room was made with other settings than the game file (%s), %d in a row: %s" % (
+        h, ", ".join(rows), n, said), "W" if code is None else "E")
+    write_json(mark, {"t": now_ms(), "n": n, "rows": rows, "kept": code is None}, 0o644)
+    event(h, "settings_wrong", ",".join(rows), {7: "closed", 8: "stopped", None: "kept"}[code])
+    R.report("host %d" % h, "settings", {"rows": rows, "in_a_row": n, "then": said, "plan": plan})
+    if code:
+        why("st_settings_stop" if code == 8 else "st_settings", ",".join(rows))
+    return code
+
+
+# SaveMGO's answers to a refused log-in (hostnet: `login_refused`, 8 hex digits) :
+# c0ffee01 a wrong account or password, or trouble in its database (so not believed at once); c0ffee02 a banned
+# account or address: how many in a row until the host waits for its owner
+LOGIN_TIMES = {"c0ffee02": 2}
+
+
+def gave_up(R, h, way):
+    """The host's brain never got to a room of its own (`way`: its start in status.json). 8, the owner's turn, when
+    trying again cannot help: his save stops in the base menu on a page that asks him something. A refused log-in: as
+    login_refused. Else 3, tried again."""
+    R.say("mpohost: host %d: no room: %s" % (h, way.get("words") or way.get("failed") or "no reason said"), "E")
+    if way.get("why") == "save":
+        why("st_save_page")
+        return 8
+    if way.get("why") == "login":
+        return login_refused(R, h, "".join(c for c in str(way.get("server") or way.get("error") or "").lower() if c.isalnum())[:16] or "unknown")
+    return 3
+
+
+def login_refused(R, h, code):
+    """The lobby refused the host's log-in: said, and its game ended now instead of after HOST_WATCH_MIN. Returns the code
+    its host ends with: 10 tried again (with the back-off of early ends), 8 the host waits for its owner."""
+    mark = os.path.join(P.bot_state(h), "login_refused.json")
+    n = int((read_json(mark, {}) or {}).get("n", 0)) + 1
+    stop = n >= LOGIN_TIMES.get(code, 3)
+    R.say("mpohost: host %d: SaveMGO refused the log-in of its account (%s: %s), %d in a row: %s" % (h, code, {
+        "c0ffee01": "a wrong account or password, or trouble at SaveMGO", "c0ffee02": "the account or this server's address is banned"}.get(
+            code, "not a known answer"), n, "the host waits for its owner" if stop else "tried again"), "E")
+    write_json(mark, {"t": now_ms(), "code": code, "n": n}, 0o644)
+    event(h, "login_refused", code, "stopped" if stop else "again")
+    why("st_login", code)
+    return 8 if stop else 10
+
+
+# ---- the host's UDP port -----------------------------------------------------------------------------------------------
+
+PORT_CACHE_S = 60
+PORT_FREE_S = 20                 # a port in use before a start: the last game may still be closing
+
+
+def port_file(h):
+    return os.path.join(P.bot_state(h), "port.json")
+
+
+def port_check(srv, port, stun, stun_port):
+    p = subprocess.run([PY, "-B", "-m", "hostnet.portcheck", "--port", str(port), "--stun", "%s:%d" % (stun, stun_port)],
+                       capture_output=True, text=True, timeout=60, env=py_env(srv))
+    return json.loads(p.stdout.strip().splitlines()[-1])
+
+
+def gate_answers(net):
+    try:
+        socket.create_connection((net["gate"], net["gate_port"]), 6).close()
+        return True
+    except OSError:
+        return False
+
+
+SPARE_S = 1800           # a second STUN server that was no good is left alone for so long: a start that fails is tried again every few minutes
+
+
+def port_ask(h, srv, port, net):
+    """Can players reach the host's UDP port? The game's own test, sent before its start (hostnet/portcheck.py); asked
+    once per start, and not again within a minute. {verdict, where, port, t, opened: the last time it was open, stun2: the second STUN
+    server ("": the first one) whose answer counts and that the game asks, too, no_test: "lobby" (no STUN server is of use, the lobby is there)
+    or "away" (the lobby is not), "" otherwise, no_good: {second server: when it was of no use}}."""
+    old, now = read_json(port_file(h), {}) or {}, now_ms() / 1000.0
+    if old.get("port") == port and 0 <= now - old.get("t", 0) < PORT_CACHE_S:
+        return old
+    r, two, no_test = port_check(srv, port, net["stun"], net["stun_port"]), "", ""
+    if r["verdict"] == "in_use":
+        return r
+    # `server` says what a STUN server is worth (an answer that this server's own firewall dropped is something else: null). Silent, half
+    # there or unreadable: the game's test ends with P519 or P518, or never, whatever the port is, so the next one is asked, when the lobby itself is there.
+    # one_address: the game gets in, but says "open" for a closed port, too: the others may tell, the game stays with the first
+    bad = r.get("server") in ("silent", "half", "unreadable")
+    lobby = gate_answers(net) if bad else True
+    no_good = {k: t for k, t in (old.get("no_good") or {}).items() if 0 <= now - t < SPARE_S}
+    for name, p in C.stun_list(net["stun2"], net["stun2_port"]) if (bad or r.get("server") == "one_address") and lobby else []:
+        if name in no_good:
+            continue
+        r2 = port_check(srv, port, name, p)
+        if r2.get("server") == "ok":
+            if bad:
+                r, two = r2, name
+            elif r2["verdict"] == "closed":
+                r = r2
+            break
+        no_good[name] = now
+    if bad and not two:
+        no_test = "lobby" if lobby else "away"
+    seen = r["public"][1] if r.get("public") else None       # the port the test server saw: this one, unless something on the way changes it
+    if seen and seen != port and seen != old.get("seen"):
+        L.write("bot%d" % h, "mpohost: host %d: the test server (STUN) names UDP %d for this server's UDP %d%s" % (
+            h, seen, port, "" if r.get("nat") else ", with its address unchanged"), "W")
+    new = {k: r.get(k) for k in ("port", "verdict", "where", "nat", "t")}       # (not the server's public address)
+    new["seen"] = seen
+    new.update(port=port, stun2=two, no_test=no_test, no_good=no_good,
+               opened=r["t"] if r["verdict"] == "open" else old.get("opened") if old.get("port") == port else None)
+    write_json(port_file(h), new, 0o644)
+    if not no_test and two != (old.get("stun2") or ""):
+        event(h, "stun", "second" if two else "first", two or net["stun"])
+        if two:
+            L.write("bot%d" % h, "mpohost: host %d: the STUN server %s gives this server no usable answer, the lobby does: the port test goes to "
+                    "%s (STUN2_HOST); the first is asked again at the next start" % (h, net["stun"], two), "W")
+        else:
+            L.write("bot%d" % h, "mpohost: host %d: the STUN server %s answers again" % (h, net["stun"]))
+    return new
+
+
+def port_step(h):
+    """mpohost-run port <h>, root, before each start (the unit's ExecStartPre=+): only root sees whether a closed port is
+    closed by the server's own firewall, and can open it there."""
+    srv = C.server()
+    C.room_over(h)
+    own.clear_locks()
+    if str(srv.get("HOST_PORT_CHECK", "1")) == "0":
+        return 0
+    port, net = C.host_port(h), C.network(srv)
+    r = port_ask(h, srv, port, net)
+    end = time.monotonic() + PORT_FREE_S
+    while r["verdict"] == "in_use" and time.monotonic() < end:
+        time.sleep(2)
+        r = port_ask(h, srv, port, net)
+    if r["verdict"] == "in_use":
+        L.write("bot%d" % h, "mpohost: host %d: UDP %d belongs to another program on this server: %s; usually a second game server on "
+                "the same machine: stop it, or give this host another UDP port" % (h, port, FW.holder(port) or "not known which"), "W")
+    if r["verdict"] in ("closed", "no_answer") and r.get("where") == "server":
+        which, done = FW.open_port(port)
+        L.write("bot%d" % h, "mpohost: host %d: UDP %d is closed by the server's own firewall (%s): %s" % (
+            h, port, which or "neither ufw nor firewalld", "opened there" if done else "it could not be opened there"), "W")
+        if done:
+            os.unlink(port_file(h))
+            port_ask(h, srv, port, net)
+    return 0
+
+
+def port_shut(R, h, srv, port, net):
+    """The code a host ends with when players cannot reach its port, None when it goes on. The game itself would stop
+    ("Cannot create game in the current network environment (P519)"). 8: closed, and never seen open: the owner has a
+    port to open, then starts the host. 9: closed although it was open before, no answer at all (the STUN server may be
+    down), or another program has the port: tried again by itself, with growing pauses."""
+    if str(srv.get("HOST_PORT_CHECK", "1")) == "0":
+        return None
+    try:
+        r = port_ask(h, srv, port, net)
+    except (OSError, ValueError, IndexError, KeyError, subprocess.TimeoutExpired) as e:
+        R.say("mpohost: host %d: its UDP port could not be tested (%s)" % (h, e), "W")
+        return None
+    if r["verdict"] == "in_use":
+        # the game refuses such a start too ("UDP any:<port> is already bound by another program"), seen as a crash in run forced1
+        R.say("mpohost: host %d: UDP %d is in use by another program: no room; tried again later" % (h, port), "E")
+        why("st_port_used", port)
+        event(h, "port", r["verdict"], "", str(port))
+        return 9
+    if r.get("no_test"):
+        # nothing is known of the port, and the game would not get past its own test: no room now, and not "the port is closed"
+        away = r["no_test"] == "away"
+        R.say("mpohost: host %d: %s: no room; tried again by itself" % (
+            h, "SaveMGO's lobby and its STUN server do not answer" if away else
+            "UDP %d cannot be tested at the moment: no test server (STUN) gives a usable answer, though the lobby is there" % port), "W")
+        why("st_no_lobby") if away else why("st_no_stun", port)
+        event(h, "port", "no_test", r["no_test"], str(port))
+        return 9
+    if r["verdict"] not in ("closed", "no_answer"):
+        R.say("mpohost: host %d: UDP %d %s" % (h, port, "is open: players can reach it" if r["verdict"] == "open" else
+                                               "could not be tested (the STUN server gave no usable answer)"), "I" if r["verdict"] == "open" else "W")
+        return None
+    where = r.get("where") if r.get("where") in ("server", "provider") else None
+    code = 8 if r["verdict"] == "closed" and not r.get("opened") else 9
+    R.say("mpohost: host %d: players cannot reach UDP %d (%s; %s): no room; %s" % (
+        h, port, "closed" if r["verdict"] == "closed" else "no answer from the STUN server",
+        {"server": "closed by this server's own firewall", "provider": "nothing arrived at this server: the provider's firewall"}.get(
+            where, "not known by which firewall"), "the host waits for the owner" if code == 8 else "tried again later"), "E")
+    if r["verdict"] == "no_answer" and r.get("opened"):
+        why("st_no_lobby")               # the port was open on an earlier start: SaveMGO is away, not a firewall
+    else:
+        why("st_port_%s%s" % (where or "closed", "" if r["verdict"] == "closed" else "_na"), port)
+    event(h, "port", r["verdict"], where or "", str(port))
+    return code
+
+
+def host_leaves(R, h, host, limit):
+    """A host stopped (the owner's stop, restart or rename, an update) with real players in its room: its bot ends the
+    room as a player does (the order `leave`: END BATTLE), so that they go back to the lobby instead of losing the
+    host's connection; its game is stopped once the room is gone, or at the limit (a forced leave, as a doll's). With no
+    real player nothing waits: its game is stopped at once. Returns "left", "forced" or ""."""
+    px = C.proxy_status(h)
+    real = len(px.get("real_players") or {}) if px.get("created") else 0
+    path = os.path.join(P.host_inst(h), "command")
+    if limit <= 0 or not real or host.poll() is not None or not os.path.isdir(os.path.dirname(path)) or os.path.islink(path):
+        return ""
+    own.append(path, "leave\n")
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < limit:
+        if host.poll() is not None or not C.proxy_status(h).get("created"):
+            R.say("mpohost: host %d: the host bot ended its room in %.1f s (%d real player(s) in it)" % (
+                h, time.monotonic() - t0, real))
+            event(h, "host_leave", "left", str(real))
+            return "left"
+        time.sleep(0.25)
+    R.say("mpohost: host %d: forced leave: the host bot was told to leave its room and it is still there %d s later: its "
+          "game is stopped (%d real player(s) lose the host's connection)" % (h, limit, real), "W")
+    event(h, "host_leave", "forced", str(real))
+    return "forced"
+
+
+# how a kick ended, by the host's brain (brain/kick.py: the kill feed, never "a name is gone"), as the Game Report says it
+KICK_ENDS = {"kick_done": "done", "kick_voted_down": "voted_down", "kick_target_left": "left", "kick_failed": "failed",
+             "kick_other_left": "failed", "kick_refused_wrong_row": "failed", "kick_skipped": "given_up", "kick_refused": "refused",
+             "kick_wrong_player": "wrong_player"}
+
+
+class KickTale:
+    """The ends of the owner's kicks, out of the host brain's own log as it grows (decisions.jsonl): the order alone is no
+    kick. `kick` (a: name) when the lobby's kill feed said ejected, else `kick_result` (a: name, b: how it ended)."""
+
+    def __init__(self, h):
+        self.h, self.path, self.at = h, os.path.join(P.host_inst(h), "brain", "decisions.jsonl"), 0
+
+    def look(self, R):
+        try:
+            size = os.path.getsize(self.path)
+            if size < self.at:
+                self.at = 0                  # turned over
+            if size == self.at:
+                return
+            with open(self.path, "rb") as f:
+                f.seek(self.at)
+                data = f.read(4 << 20)
+        except OSError:
+            return
+        cut = data.rfind(b"\n") + 1
+        self.at += cut
+        for line in data[:cut].splitlines():
+            if b'"kick_' not in line:
+                continue
+            try:
+                evs = json.loads(line).get("events") or []
+            except (ValueError, AttributeError):
+                continue
+            for e in evs:
+                end = KICK_ENDS.get(e.get("kind"))
+                if not end:
+                    continue
+                name = str(e.get("name", "?"))
+                R.say("mpohost: host %d: kick %s: %s%s" % (self.h, name, end, " (%s)" % e["why"] if e.get("why") else ""),
+                      "I" if end == "done" else "E" if end == "wrong_player" else "W")
+                event(self.h, "kick" if end == "done" else "kick_result", name, "" if end == "done" else end)
+
+
+MAPS_EMPTY_S = 20        # nobody in the room for so long, and the maps it had to leave out are here: a new room with them
+
+
+def watch_host(R, h, host, proxy, srv, plan):
+    t0 = time.monotonic()
+    kicks = KickTale(h)
+    seen, lost_at, checked = False, None, False
+    maps_ready, empty_at = os.path.join(P.bot_run(h), "maps_ready"), None
+    # the brain itself gives up on the way after 20 minutes at most, sooner when nothing helps (lobbyway.py LIMIT): this is the net
+    # behind it, not to end a game that still waits for a slow SaveMGO
+    watch_s = C.ival(srv, "HOST_WATCH_MIN", 25) * 60
+    while not STOP.is_set():
+        rc = host.poll()
+        if rc is not None:
+            if rc == 3:
+                R.say("mpohost: host %d: its game ended a stalled battle: a new room" % h, "W")
+                return 4
+            if rc == 0:
+                return 0
+            if rc == 6:
+                # its brain: back in the lobby, or its room gone, and nobody ordered it out (BRAIN.md; status.json exit_why); or
+                # it never got into a room and gave up (status.json start)
+                b = (read_json(os.path.join(P.host_inst(h), "status.json"), {}) or {}).get("brain") or {}
+                said, way = b.get("exit_why"), b.get("start") if isinstance(b.get("start"), dict) else {}
+                if not seen and way.get("code") == "failed":
+                    return gave_up(R, h, way)
+                R.say("mpohost: host %d: its game has no room any more (%s)" % (h, said or "no reason said"), "W")
+                return 2
+            if rc == 11:
+                # its brain read the game's own port test while it connected: P519, no room possible (hostnet/natstatus.py)
+                port = C.host_port(h)
+                said = ((read_json(os.path.join(P.host_inst(h), "status.json"), {}) or {}).get("brain") or {}).get("exit_why") or "P519"
+                was_open = (read_json(port_file(h), {}) or {}).get("verdict") == "open"
+                R.say("mpohost: host %d: its game's own port test ended badly while it connected (UDP %d; %s)%s: tried again later" % (
+                    h, port, said, ", though the port was found open just before" if was_open else ""), "E")
+                why("st_port_game" if was_open else "st_port_closed", port)
+                event(h, "port", "game" if was_open else "closed", "", str(port))
+                return 9
+            R.say("mpohost: host %d: the game instance's runtime ended with %s" % (h, rc), "E")
+            return 70
+        if proxy.poll() is not None:
+            R.say("mpohost: host %d: the lobby proxy ended (%s)" % (h, proxy.returncode), "E")
+            return 6
+        kicks.look(R)
+        px = C.proxy_status(h)
+        try:
+            M.remember(px)
+        except (OSError, Fail):
+            pass                  # (a full disk: the report then says less, the room goes on)
+        if px.get("login_refused") and not px.get("created"):
+            return login_refused(R, h, "".join(c for c in str(px["login_refused"]) if c.isalnum())[:16])
+        if not checked and (px.get("created") or px.get("settings_ok") is not None):
+            # as soon as the game has sent its settings, before the room is on the lobby's list if possible
+            checked = True
+            wrong = check_room(R, h, px, plan)
+            if wrong:
+                return wrong
+        if px.get("created"):
+            if not seen or lost_at:
+                R.say("mpohost: host %d: room \"%s\" on the lobby (%s)" % (
+                    h, px.get("room_name"), "ranked, Real Combat" if px.get("ranked") else "unranked"))
+            if not seen and not C.load_dolls(h)["host_notices"]:
+                own.append(os.path.join(P.host_inst(h), "command"), "notices off\n")
+            if not seen:
+                try:
+                    os.unlink(os.path.join(P.bot_state(h), "login_refused.json"))
+                except OSError:
+                    pass
+            seen, lost_at = True, None
+            if px.get("real_players") or px.get("entering") or not os.path.exists(maps_ready):
+                empty_at = None
+            elif empty_at is None:
+                empty_at = time.monotonic()
+            elif time.monotonic() - empty_at > MAPS_EMPTY_S:
+                R.say("mpohost: host %d: the custom maps are here now and no player is in the room: a new room with all of its rotation" % h)
+                host_leaves(R, h, host, C.ival(srv, "HOST_LEAVE_TIMEOUT_S", 15))
+                return 5
+        elif seen:
+            checked = False              # another room is looked at afresh
+            lost_at = lost_at or time.monotonic()
+            if time.monotonic() - lost_at > 30:
+                R.say("mpohost: host %d: its room was lost (none for 30 s)" % h, "W")
+                return 2
+        elif time.monotonic() - t0 > watch_s:
+            R.say("mpohost: host %d: no room of its own %d minutes after the start" % (h, watch_s // 60), "W")
+            return 3
+        STOP.wait(1.0)
+    return 0
+
+
+# ---- doll ------------------------------------------------------------------------------------------------------------
+
+CRASH_SPAN_S = 1800      # crashes closer than this to each other count as a row
+
+
+def run_doll(n):
+    srv = C.server()
+    st = read_json(os.path.join(P.doll_state(n), "start.json"))
+    h = (st or {}).get("host") or P.doll_of(n)[0]
+    # the host's game and disc come with the start (its env file is root's alone)
+    game = "mpo" if (st or {}).get("game") == "mpo" else "plus"
+    hs, _, _ = C.load_settings(h, game)
+    R = Run("doll%d" % n, ([], [x for x in (hs.get("password"),) if x]))
+    if not st:
+        R.say("mpodoll: doll %d was not started by mpodoll-manager (no start.json)" % n, "E")
+        return 1
+    iso, save = disc_and_save(srv, st["disc"])
+    tmpl = os.path.join(P.doll_state(n), "template")
+    # the doll's own save: the disc's template (the owner's save, agent save-add) with the doll's unit, written again
+    # whenever the unit or the template changed (mpohostlib/units.py)
+    unit_note = "of the server's save"
+    if UN.template_info(st["disc"]):
+        try:
+            u, note, reasons = UN.for_start(n, st["slot"], game, st["disc"], C.room_settings(h, game), st.get("level"))
+            if reasons:
+                # the manager holds such a doll back; its profile or the room changed since it looked
+                R.say("mpodoll: doll %d \"%s\": its unit does not fit the room (%s): it stays out" % (
+                    n, st["name"], "; ".join("%s: %s" % (r["path"], r["text"]) for r in reasons[:3])), "W")
+                return 3
+            if note:
+                R.say("mpodoll: doll %d: its unit %s %s" % (n, u.get("digest"), note))
+            if not UN.written_for(n, st["disc"]):
+                m = UN.write_doll_save(n, st["disc"], u)
+                R.say("mpodoll: doll %d: its unit %s written into its save (records %s)" % (n, m["digest"], m["records"]))
+            unit_note = "its own unit %s (%d soldiers)" % (u.get("digest"), len(u.get("soldiers", [])))
+            st["unit_size"] = len(u.get("soldiers", []))
+        except Fail as e:
+            R.say("mpodoll: doll %d: its unit's save could not be made (%s): it plays the host's save" % (n, e), "W")
+            shutil.rmtree(tmpl, ignore_errors=True)
+    src = tmpl if os.path.isdir(tmpl) and os.listdir(tmpl) else save
+    exe = program(srv)
+    for what, path in (("disc image", iso), ("game program", exe), ("save", src)):
+        if not os.path.exists(path):
+            R.say("mpodoll: doll %d: its %s %s is missing" % (n, what, path), "E")
+            return 1
+    run = P.doll_inst(n)
+    # what its brain decided in the game before this one stays, one file (brain.prev), for the problem report: a doll that went wrong is
+    # often sent out and back before anybody reports it [PANEL, 22/12]
+    prev, last = os.path.join(P.doll_state(n), "brain.prev"), os.path.join(run, "brain", "decisions.jsonl")
+    if os.path.isfile(last):
+        shutil.rmtree(prev, ignore_errors=True)
+        os.makedirs(prev, exist_ok=True)
+        os.replace(last, os.path.join(prev, "decisions.jsonl"))
+    shutil.rmtree(run, ignore_errors=True)
+    try:
+        os.unlink(os.path.join(P.doll_state(n), "leave_order.json"))      # an order about its previous game
+    except OSError:
+        pass
+    shutil.rmtree(os.path.join(P.doll_state(n), "run"), ignore_errors=True)     # the folder's name before round 2
+    ini = os.path.join(P.doll_state(n), "mpo_net.src.ini")
+    cmd = shlex.split(srv.get("DOLLGATE_CMD") or "%s %s" % (PY, os.path.join(P.HOME, "mpo-dollgate")))
+    try:
+        text = subprocess.run(cmd + ["ini"] + [a for a in C.gate_args(h, srv)], capture_output=True, text=True,
+                              timeout=30, env=py_env(srv)).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        text = ""
+    if "[Custom]" not in text:
+        R.say("mpodoll: doll %d: its host's doll gate gave no mpo_net.ini" % n, "E")
+        return 1
+    write_atomic(ini, text, 0o644)
+    # the way into the room (mpohostlib/scenario.py): from the room list, which the doll gate gives its host's room alone; it
+    # waits at JOIN GAME for its door, the file that mpodoll-manager puts there when it is this doll's turn to enter (doors)
+    sc = os.path.join(P.doll_state(n), "join.json")
+    SC.write(SC.doll_scenario(st["disc"], C.door_path(n)), sc)
+    unit_size = st.get("unit_size") or C.ival(srv, "DOLL_FIXTURE_UNIT_SIZE", 3)
+    if src == save:
+        unit_size = C.ival(srv, "DOLL_FIXTURE_UNIT_SIZE", 3)
+    gexe, denv = game_program(srv, py_env(srv))
+    bargs = [PY, "-B", "-m", "brain.run", "--name", os.path.basename(run), "--number", str(st["instance"]), "--boot", iso,
+             "--disc", st["disc"], "--run-root", P.doll_state(n), "--binary", gexe, "--net-ini", ini, "--fixture", src,
+             "--graphics", os.environ.get("DOLL_GRAPHICS") or srv.get("GRAPHICS", "null"),
+             "--nice", str(nice_of(srv, "NICE_DOLL", 10)), "--scenario", sc, "--account", st["account"],
+             "--level", str(st["level"]), "--team", st.get("team", "auto"), "--unit-size", str(unit_size),
+             "--doll-names", st.get("doll_names") or D.name_prefix(), "--host", "no", "--max-shots",
+             os.environ.get("DOLL_MAX_SHOTS", "0")]
+    if st.get("auto"):
+        bargs += ["--auto", "--lo", str(st["lo"]), "--hi", str(st["hi"])]
+    # the proxy's seat signal of this doll (leave orders, the room's end, whether a real player is in) and the dolls'
+    # names (real players are the others), HOSTNET.md 15
+    seat_file = os.path.join(C.seats_dir(h), "doll%d.json" % st["slot"])
+    bargs += ["--seat-file", seat_file, "--names-file", C.names_path(h)]
+    bargs += brain_log(srv)
+    maps_dir = ST.kept(P.bot_run(h))                     # the same files as its host has, never newer ones
+    plays = (read_json(os.path.join(P.bot_run(h), "settings.json"), {}) or {}).get("games") or C.room_settings(h, game)["rotation"]
+    if ST.custom_of(plays) and not maps_dir:
+        # without them it would stand on the stock map of that number, alone, while its host is on another (run maps1run)
+        R.say("mpodoll: doll %d: its host plays custom maps (%s) and their files are not here any more: it stays out until the host has a new room" % (
+            n, ", ".join(ST.custom_of(plays))), "E")
+        return 3
+    if maps_dir:
+        bargs += ["--maps", maps_dir]
+    if os.path.basename(exe) == "mpo-host":
+        bargs.append("--channel")
+    if os.environ.get("DOLL_EXTRA_ARGS"):
+        bargs += shlex.split(os.environ["DOLL_EXTRA_ARGS"])
+    R.say("mpodoll: doll %d: %s" % (n, nice_note(srv, "NICE_DOLL", 10)))
+    R.say("mpodoll: doll %d (host %d slot %d) \"%s\", UDP %d (instance %d), level %s%s, team %s, unit %s, %s" % (
+        n, h, st["slot"], st["name"], st["port"], st["instance"], st["level"],
+        " AUTO %d-%d" % (st["lo"], st["hi"]) if st.get("auto") else "", st.get("team"),
+        unit_note if src == tmpl else "of the server's save", os.path.basename(sc)))
+    game = R.child("game", bargs, env=denv, cwd=os.path.join(P.HOME, "py"))
+    rc = None
+    while not STOP.is_set():
+        rc = game.poll()
+        if rc is not None:
+            break
+        STOP.wait(1.0)
+    R.stop_all()
+    if STOP.is_set():
+        return 0
+    lo = read_json(os.path.join(P.doll_state(n), "leave_order.json"), {}) or {}
+    if lo.get("why") and (rc == 3 or (rc != 4 and lo["why"].endswith("_forced"))):
+        # it left the room on the manager's order (END BATTLE: a rename, a removed slot, a seat), or its lobby connection
+        # was cut when that did not work, and its game ended after it. Any other end under an order is what it is: a crash
+        R.say("mpodoll: doll %d \"%s\" left the room on its order (%s; exit %s)" % (n, st["name"], lo["why"], rc))
+        return 0
+    if rc == 3:
+        sig = read_json(seat_file, {}) or {}
+        if sig.get("leave") or sig.get("room") is False:
+            # it left on its seat signal (a real player's seat, its rename, the room's end): the manager brings it back
+            # when its seat file says may_join
+            R.say("mpodoll: doll %d \"%s\" left the room on its seat signal (%s)" % (
+                n, st["name"], sig.get("leave_reason") or "room ended"))
+            event(h, "doll_leave", st["name"], sig.get("leave_reason") or "room_ended")
+            return 0
+        write_json(os.path.join(P.doll_state(n), "out_of_soldiers.json"), {"t": now_ms(), "name": st["name"]})
+        R.say("mpodoll: doll %d \"%s\" is out of soldiers: it left the room; back after the battle with its unit restored"
+              % (n, st["name"]))
+        event(h, "doll_leave", st["name"], "out_of_soldiers")
+        return 3
+    if rc == 0:
+        return 0
+    said = ((read_json(os.path.join(run, "status.json"), {}) or {}).get("brain") or {}).get("exit_why") or ""
+    if rc == 4:
+        # ejected from the room (the brain's exit code 4): its seat stays empty and it is not started again until the
+        # owner brings it back (agent doll-order join, or doll-add in its slot)
+        write_json(os.path.join(P.doll_state(n), "ejected.json"), {"t": now_ms(), "name": st["name"], "why": said}, 0o644)
+        R.say("mpodoll: doll %d \"%s\" was ejected from the room (%s): its seat stays empty until the owner brings it back"
+              % (n, st["name"], said or "no reason said"), "W")
+        event(h, "doll_leave", st["name"], "ejected")
+        return 4
+    # 5: the game instance restarted under the brain (a crash); 2, others: the runtime gave up. Not started again by
+    # systemd, which would take the same start.json without asking whether its seat is still free: the manager starts
+    # it fresh on its other port, at once, with a pause that grows while it keeps crashing (manager DOLL_CRASH_BACK_S)
+    mark = os.path.join(P.doll_state(n), "crashed.json")
+    was = read_json(mark, {}) or {}
+    again = int(was.get("n", 0)) + 1 if now_ms() - was.get("t", 0) < CRASH_SPAN_S * 1000 else 1
+    write_json(mark, {"t": now_ms(), "n": again, "name": st["name"], "rc": rc, "why": said}, 0o644)
+    if rc == 6:
+        # 6: the doll has no room and nobody ordered it out (its join led nowhere, the host's connection lost, back in the
+        # lobby): a new game as after a crash, and no crash report
+        R.say("mpodoll: doll %d \"%s\" is not in the room any more (%s; %d in a row): a new game starts" % (
+            n, st["name"], said or "no reason said", again), "W")
+        event(h, "doll_leave", st["name"], "astray")
+        return 5
+    R.say("mpodoll: doll %d: %s (%d in a row)%s%s" % (
+        n, "its game crashed" if rc == 5 else "the game instance's runtime ended with %s" % rc, again,
+        ": " + said if said else "", ", while it was leaving on its order (%s)" % lo["why"] if lo.get("why") else ""), "E")
+    R.report("doll %d" % n, "crash", {"start": st})
+    event(h, "doll_leave", st["name"], "crash")
+    return 5
+
+
+def main(argv):
+    if len(argv) != 2 or argv[0] not in ("host", "doll", "port") or not argv[1].isdigit():
+        sys.stderr.write(__doc__)
+        return 1
+    signal.signal(signal.SIGTERM, lambda *a: STOP.set())
+    signal.signal(signal.SIGINT, lambda *a: STOP.set())
+    try:
+        os.umask(0o027)
+    except OSError:
+        pass
+    n = int(argv[1])
+    if argv[0] == "port":
+        try:
+            return port_step(n)
+        except (Fail, OSError, ValueError, IndexError, KeyError, subprocess.TimeoutExpired) as e:
+            L.write("bot%d" % n, "mpohost: host %d: its UDP port could not be tested as root: %s" % (n, e), "W")
+            return 0                     # the start tries it itself
+    try:
+        if argv[0] == "doll":
+            return run_doll(n)
+        code = run_host(n)
+        ended(n, code)
+        return code
+    except Fail as e:
+        # a file it cannot read, a setting it cannot use: said in its daily log and the journal, never passed over
+        text = "%s: %s %d cannot run: %s" % ("mpohost" if argv[0] == "host" else "mpodoll", argv[0], n, e)
+        sys.stderr.write(text + "\n")
+        L.write(("bot%d" if argv[0] == "host" else "doll%d") % n, text, "E")
+        if argv[0] == "host":
+            ended(n, 1)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

@@ -1,0 +1,13 @@
+#!/bin/bash
+# g++ for the stand-in servers of these tests: the dolls' map queries are the same source at every installation of a run, and compiling them
+# takes minutes on a busy machine. The first one compiles, the others take its objects (GXX_ONCE: their folder, by quick_server.sh).
+real=/usr/bin/g++ src= out= inc=
+a=("$@"); for ((i = 0; i < ${#a[@]}; i++)); do case ${a[i]} in -c) src=${a[i+1]} ;; -o) out=${a[i+1]} ;; -I*) inc=${a[i]#-I} ;; esac; done
+store=$(cat "$(dirname "$0")/gxx_once.dir" 2>/dev/null)
+[ -n "$src" ] && [ -n "$out" ] && [ -d "$inc" ] && [ -d "$store" ] || exec "$real" "$@"
+key=$( { "$real" --version | head -n 1; (cd "$inc/.." && find . -type f \( -name '*.h' -o -name '*.cpp' \) | LC_ALL=C sort | xargs -r sha256sum); printf '%s\n' "$@" | grep -vE '/'; } | sha256sum | cut -c1-24)
+o=$store/$key.$(basename "$src" .cpp).o
+[ -s "$o" ] && exec cp "$o" "$out"
+"$real" "$@" || exit $?
+cp "$out" "$o.$$" && mv -f "$o.$$" "$o"
+exit 0

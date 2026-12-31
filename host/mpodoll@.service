@@ -1,0 +1,25 @@
+[Unit]
+Description=MPO Host: doll %i (a player run by the server in one of its hosts' rooms)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mpohost
+Group=mpohost
+Environment=DOLL=%i HOME_DIR=/opt/mpohost STATE_DIR=/var/lib/mpohost/doll%i
+EnvironmentFile=-/etc/mpohost/server.env
+EnvironmentFile=-/etc/mpohost/doll%i.env
+ExecStart=/opt/mpohost/mpodoll.sh
+Slice=mpodoll.slice
+Nice=5
+OOMScoreAdjust=300
+KillMode=control-group
+TimeoutStopSec=20
+# mpodoll-manager starts and stops it; started, it plays again after a failure, but not after exit 3 (out of soldiers:
+# the manager brings it back after the battle with its unit restored)
+Restart=on-failure
+RestartSec=10
+RestartPreventExitStatus=3 4 5
+StandardOutput=journal
+StandardError=journal

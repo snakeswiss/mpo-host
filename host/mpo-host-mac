@@ -1,0 +1,13 @@
+#!/bin/sh
+# MPO Host: the host program (mpo-host) with this server's MAC for the instance: a prefix drawn once per server at
+# install (/etc/mpohost/mac_prefix: locally administered, unicast) and the instance number (MPO_INSTANCE, 1 to 255) as
+# the last byte, so bots on different servers and real players never share a MAC (the project's notes). mpohost-run
+# installs this as /opt/mpohost/libexec/mpo-host and gives it MPOHOST_HOST_PROGRAM (the program) and
+# MPOHOST_MAC_PREFIX.
+prog=${MPOHOST_HOST_PROGRAM:-$(dirname "$0")/../bin/mpo-host}
+n=${MPO_INSTANCE:-0}
+case "$n" in ''|*[!0-9]*) n=0 ;; esac
+if [ -n "${MPOHOST_MAC_PREFIX:-}" ] && [ "$n" -ge 1 ] && [ "$n" -le 255 ]; then
+    exec "$prog" "$@" "--mac=$MPOHOST_MAC_PREFIX:$(printf %02x "$n")"
+fi
+exec "$prog" "$@"

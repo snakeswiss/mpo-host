@@ -1,0 +1,55 @@
+#!/usr/bin/env python3
+"""mpolog: the daily logs with no log-in data (the project's notes).
+
+  mpolog --source bot1 --note "text" [--level I|W|E]   one line of a script's own (mpohost.sh, mpodoll.sh)
+  <command> | mpolog --source bot1                    a filter: each line masked, to stdout and the daily log
+  mpolog --prune                                      daily logs and problem reports older than 31 days removed
+
+Masked (***): every host's SaveMGO account id and password (/etc/mpohost/bot<N>.env) and every room password (the game
+files), plus MASK_ID / MASK_PW from the environment. Logs: /var/log/mpohost/<source>/<YYYY-MM-DD>.log.
+"""
+import os
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from mpohostlib import disk as DK  # noqa: E402
+from mpohostlib import logs as L  # noqa: E402
+from mpohostlib import mask as M  # noqa: E402
+
+
+def secrets():
+    ids, pws = M.secrets()
+    if os.environ.get("MASK_ID"):
+        ids = [os.environ["MASK_ID"]] + list(ids)
+    if os.environ.get("MASK_PW"):
+        pws = [os.environ["MASK_PW"]] + list(pws)
+    return ids, pws
+
+
+def main(argv):
+    def opt(name, default=None):
+        return argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else default
+    if "--prune" in argv:
+        d = DK.clean(running=None)
+        print("%d removed; logs %s MB, %d MB free" % (d["removed"], d["logs_mb"], d["free_mb"]))
+        return 0
+    src = opt("--source")
+    if not src or not all(c.isalnum() for c in src):
+        sys.stderr.write(__doc__)
+        return 2
+    sec = secrets()
+    if "--note" in argv:
+        line = opt("--note", "")
+        L.write(src, line, opt("--level", "I"), sec)
+        print(M.redact(line, sec), flush=True)
+        return 0
+    for raw in sys.stdin:
+        line = raw.rstrip("\n")
+        L.write(src, line, "I", sec)
+        sys.stdout.write(M.redact(line, sec) + "\n")
+        sys.stdout.flush()
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

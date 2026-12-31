@@ -1,0 +1,17 @@
+[Unit]
+Description=MPO Host: the dolls, started and stopped to their hosts' free seats
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# root: it starts and stops the mpodoll@ services and reads the hosts' settings; it never reads an account
+ExecStart=/opt/mpohost/mpodoll-manager
+Nice=5
+Restart=always
+RestartSec=5
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,726 @@
+#!/usr/bin/env python3
+"""mpodoll-manager: starts and stops every host's dolls (mpodoll@<n>) to the room's seats (the project's notes).
+
+Each pass (2 s), for each host:
+  - its dolls' names go to the names file its doll gate and lobby proxy read (bot<N>/doll_names.json, hostnet/names.py);
+  - its room as the lobby proxy sees it (run/proxy/status.json): created, the real players SaveMGO accepted, the dolls
+    in it, and the proxy's seat numbers and leave orders (hostnet/seats.py: the one seat rule, DESIGN D10: one seat
+    always free for a real player, the newest doll leaves when a real player takes the last one, dolls never play a
+    round alone); without them (an older proxy) the same rule computed here (mpohostlib/dolls.seats_plan);
+  - a doll told to leave by the proxy leaves by itself: its brain reads its seat signal (--seat-file),
+    leaves the room at once (END BATTLE; its white flag first when a loss is pending) and ends its game; one whose game
+    still runs DOLL_LEAVE_GRACE_S (30 s, MGO1's rule) after the order is stopped; it comes back when a seat is free,
+    DOLL_BACK_S (20 s) at the soonest;
+  - a doll renamed while it plays leaves and comes back under its new name; a doll removed leaves; a level changed
+    goes to the doll's brain as an order;
+  - a doll out of soldiers (its brain's exit code 3, BRAIN.md 6 room rule 2) comes back DOLL_RESTORE_S later with its
+    unit restored from its template save (mpodoll.sh restores it at every start);
+  - the server's cores and memory bound the members (capacity.py: 4 a core); one doll start every DOLL_START_GAP_S
+    server-wide (a boot takes a core for some seconds); a room under real time is said in its log and Game Report.
+Writes /var/lib/mpohost/manager.json (what it counted, why dolls wait) and the hosts' Game Report events.
+Runs as root (it starts and stops the doll services and reads the root-only settings).
+
+  mpodoll-manager [--once] [--interval S]
+"""
+import json
+import os
+import shlex
+import subprocess
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from mpohostlib import capacity as CAP  # noqa: E402
+from mpohostlib import config as C  # noqa: E402
+from mpohostlib import disk as DK  # noqa: E402
+from mpohostlib import dolls as D  # noqa: E402
+from mpohostlib import gamefile as G  # noqa: E402
+from mpohostlib import logs as L  # noqa: E402
+from mpohostlib import own  # noqa: E402
+from mpohostlib import paths as P  # noqa: E402
+from mpohostlib import svc  # noqa: E402
+from mpohostlib import table as T  # noqa: E402
+from mpohostlib import units as UN  # noqa: E402
+from mpohostlib.util import Fail, read_json, read_text, write_json, now_ms, day_utc  # noqa: E402
+
+ROOM_GONE_S = 30.0
+ENTER_S = 60.0        # from its door's opening, or from its joining, to its soldier: longer than that nobody waits for a doll or a player (doors)
+DROP_S = 5            # a doll cut from its lobby is out of the room within a second; its game is stopped then at the latest
+
+
+def event(h, kind, a="", b="", c=""):
+    path = os.path.join(P.bot_events(h), day_utc() + ".jsonl")
+    try:
+        own.append(path, C.dump({"t": now_ms(), "type": kind, "a": a, "b": b, "c": c}) + "\n")
+    except OSError:
+        pass
+
+
+class Manager:
+    def __init__(self, clock=time.time, mono=None):
+        self.clock = clock
+        self.mono = mono or (time.monotonic if clock is time.time else clock)
+        self.off = self.clock() - self.mono()        # wall clock less the steady one: a change is a clock set by hand or NTP
+        self.disk = {}                # the disk's state (mpohostlib/disk.py), and when it was last cleaned (steady clock)
+        self.disk_t = None
+        self.last_start = 0.0
+        self.back_after = {}          # doll n -> time before which it is not started again
+        self.started = {}             # doll n -> what it was started with (start.json)
+        self.leaving = {}             # doll n -> time its stop is due (a leave order given first)
+        self.leave_why = {}           # doll n -> why it leaves
+        self.dropped = set()          # dolls whose lobby connection was cut (a forced leave)
+        self.leave_timeout = {False: 15.0, True: 30.0}    # ranked -> a leave ordered to a doll in the room, at most
+        self.ranked = {}              # host -> its room is ranked (Real Combat: the white flag first takes longer)
+        self.last_real = {}           # host -> last time a real player was in its room
+        self.room_seen = {}           # host -> last time its room existed
+        self.room_up = {}             # host -> since when its room is there without a break
+        self.last_in = {}             # doll n -> last time it was seen in the room
+        self.idle = {}                # doll n -> last time it was ready in the lobby and no seat was meant for it
+        self.door = {}                # host -> (the slot whose doll may enter now, since); None: nobody
+        self.turn = {}                # (host, slot) -> when it had its last turn at the door
+        self.told = {}                # (doll n, the proxy's `since` of its leave order) -> that time by the clock as it is now
+        self.said = {}                # (host, code) said once in the logs
+        self.fits = {}                # doll n -> (key of its files, why its profile does not fit the room)
+        self.outs = {}                # doll n -> the reasons said last
+        self.sums = {}
+        self.pace = CAP.Pace()        # the members' game clock against the real one (capacity.py)
+        self.slow = {}                # host -> {since, who, ratio, take_out} while a member of its room is under real time
+
+    def log(self, text, level="I", h=None):
+        print(text, flush=True)
+        L.write("manager", text, level)
+        if h:
+            L.write("bot%d" % h, text, level)
+
+    # ---- facts
+    def doll_started(self, n):
+        if n not in self.started:
+            st = read_json(os.path.join(P.doll_state(n), "start.json"))
+            if st:
+                self.started[n] = st
+        return self.started.get(n)
+
+    def look(self, h, inst, name, active):
+        """One look at a member's pace and cost (capacity.py); only while it plays on a map."""
+        key, st, f = "%d %s" % (h, name), {}, os.path.join(inst, "status.json")
+        if active:
+            try:
+                t = os.stat(f).st_mtime
+            except OSError:
+                return
+            st = read_json(f, {}) or {}
+        if not st or not isinstance(st.get("emu_us"), (int, float)):
+            self.pace.seen.pop(key, None)
+            return
+        cpu = sum((svc.proc_ticks(p) or (0,))[0] for p in (st.get("pid"), st.get("runtime_pid")) if p) / svc.CLK
+        plays = st.get("state") in ("running", "lagging") and st.get("pace") in (None, 1, 1.0) and bool((st.get("brain") or {}).get("stage"))
+        self.pace.add(key, t, st["emu_us"] / 1e6, cpu, plays)
+
+    def pace_of(self, h, now, members, running):
+        """Host h's members against real time: {host, dolls (the slowest), slow, since, who, take_out}. Under SLOW for the whole
+        window: said once in the host's log and the Game Report, with how many dolls to take out; and again when it is over."""
+        hr = self.pace.ratio("%d host" % h)
+        rs = {s: self.pace.ratio("%d doll%d" % (h, s)) for s in running}
+        rs = {s: r for s, r in rs.items() if r is not None}
+        low = min(rs, key=rs.get) if rs else None
+        was = self.slow.get(h)
+        who, r = ("host", hr) if hr is not None and (hr < CAP.SLOW or low is None or hr <= rs[low]) else ("doll%d" % low, rs[low]) if rs else ("", None)
+        if r is not None and r < CAP.SLOW:
+            n = CAP.take_out(members, r, len(running))
+            if not was:
+                was = self.slow[h] = {"since": now - CAP.WINDOW}
+                event(h, "slow", who, str(int(r * 100)), str(n))
+                self.log("bot %d: %s runs at %d %% of real time: the server cannot keep up with %d members; %s" % (
+                    h, who, int(r * 100), members, "take %d of the dolls out" % n if n else "stop another host or rent more cores"), "W", h=h)
+            was.update(who=who, ratio=r, take_out=n)
+            was["t"] = now
+        elif was and r is not None and r >= CAP.GOOD:
+            del self.slow[h]
+            was = None
+            event(h, "slow", "", str(int(r * 100)), "")
+            self.log("bot %d: the room keeps real time again" % h, h=h)
+        elif was and now - was["t"] > 300:        # nobody plays any more: no word on it
+            del self.slow[h]
+            was = None
+        return {"host": hr, "dolls": rs[low] if rs else None, "slow": bool(was), "since": int(was["since"] * 1000) if was else 0,
+                "who": was["who"] if was else "", "take_out": was["take_out"] if was else 0}
+
+    def cost(self, srv):
+        """What a member costs on this server, once 10 minutes of play are together: kept, and the plan follows it."""
+        pct = self.pace.note()
+        if not pct:
+            return
+        old = read_json(CAP.capacity_file(), {}) or {}
+        was = old.get("member_pct")
+        new = round((was + pct) / 2.0, 1) if was else pct
+        write_json(CAP.capacity_file(), {"t": now_ms(), "member_pct": new, "last_pct": pct}, 0o644)
+        a, b = (CAP.budget(srv, measured=x)["plan"] for x in (was or 0, new))
+        if a != b or not was:
+            self.log("mpodoll-manager: a member costs %.1f %% of a core here: %d members at most" % (new, b))
+
+    def clock_set(self):
+        """The server's clock was set (by hand, NTP after a boot): every wait kept in wall time moves with it, else no doll
+        would start for as long as the clock went back."""
+        off = self.clock() - self.mono()
+        d = off - self.off
+        if abs(d) < 5:
+            return
+        self.off = off
+        self.last_start += d if self.last_start else 0
+        for m in (self.back_after, self.leaving, self.last_real, self.room_seen, self.room_up, self.last_in, self.told):
+            for k in m:
+                m[k] += d
+        for n, st in self.started.items():
+            if st.get("t"):
+                st["t"] = float(st["t"]) + d          # its orders are compared with it, also by a manager started later
+                if os.path.exists(os.path.join(P.doll_state(n), "start.json")):
+                    write_json(os.path.join(P.doll_state(n), "start.json"), st, 0o644)
+        self.log("mpodoll-manager: the server's clock was set by %+.0f s: the waits moved with it" % d, "W")
+
+    def housekeeping(self, srv, doll_active):
+        """The disk, at the start and every 10 minutes: old logs, events and reports go, its free space is watched and a change
+        is said in every host's log and Game Report."""
+        if self.disk_t is not None and self.mono() - self.disk_t < DK.EVERY_S:
+            return
+        self.disk_t = self.mono()
+        was = self.disk.get("level", "")
+        try:
+            self.disk = DK.clean(srv, self.clock(), [n for n, v in doll_active.items() if v])
+        except OSError as e:
+            self.log("mpodoll-manager: the disk could not be looked at: %s" % e, "E")
+            return
+        lv = self.disk.get("level", "")
+        if lv != was:
+            text = "the disk has %d MB free%s" % (self.disk["free_mb"], {
+                "critical": ": critical, only 3 days of logs are kept; free some space or the rooms will end",
+                "low": ": low, free some space", "": " again"}.get(lv, ""))
+            self.log("mpodoll-manager: " + text, {"critical": "E", "low": "W"}.get(lv, "I"))
+            for h in C.hosts():
+                L.write("bot%d" % h, "mpodoll-manager: " + text, {"critical": "E", "low": "W"}.get(lv, "I"))
+                event(h, "disk", lv, str(self.disk["free_mb"]))
+
+    # ---- one pass
+    def tick(self):
+        self.clock_set()
+        now = self.clock()
+        srv = C.server()
+        self.leave_timeout = {False: float(C.ival(srv, "DOLL_LEAVE_TIMEOUT_VR_S", 15)),
+                              True: float(C.ival(srv, "DOLL_LEAVE_TIMEOUT_S", 30))}
+        hosts = C.hosts()
+        dolls = [P.doll_number(h, s) for h in hosts for s in range(1, P.SLOTS + 1)]
+        states = svc.states([svc.host_unit(h) for h in hosts] + [svc.doll_unit(n) for n in dolls])
+        active = {h: states[svc.host_unit(h)] == "active" for h in hosts}
+        doll_active = {n: states[svc.doll_unit(n)] in ("active", "activating", "reloading") for n in dolls}
+        self.housekeeping(srv, doll_active)
+        members = sum(1 for h in hosts if active[h]) + sum(1 for v in doll_active.values() if v)
+        budget = CAP.budget(srv, members)
+        self.pace.drop({"%d %s" % (h, x) for h in hosts for x in ["host"] + ["doll%d" % s for s in range(1, P.SLOTS + 1)]})
+        for h in hosts:
+            self.look(h, P.host_inst(h), "host", active[h])
+            for s in range(1, P.SLOTS + 1):
+                n = P.doll_number(h, s)
+                self.look(h, P.doll_inst(n), "doll%d" % s, doll_active[n])
+        self.cost(srv)
+        sums = {}
+        for h in hosts:
+            sums[str(h)] = self.pass_host(h, srv, now, active[h], doll_active, budget)
+        out = {"t": now_ms(), "budget": budget, "hosts": sums, "disk": self.disk, "last_start": int(self.last_start * 1000)}
+        try:
+            write_json(os.path.join(P.STATE, "manager.json"), out, 0o644)
+        except OSError:
+            pass
+        self.sums = out
+        return out
+
+    def stop_doll(self, h, n, why, grace=0.0, now=None, in_room=False):
+        """A doll leaves. In the room (or with a grace), it leaves as a player does first: the order `leave` to its brain
+        (pause menu, END BATTLE; its white flag first when a loss is pending), marked in leave_order.json for
+        mpohost-run; its instance is ended once it is out of the room (it reached the lobby) or after the timeout
+        (finish_leaves). Elsewhere (menus, lobby, its room gone) its instance is ended at once."""
+        now = self.clock() if now is None else now
+        st = self.doll_started(n) or {}
+        name = st.get("name", "?")
+        if n in self.leaving:
+            return
+        if in_room or grace > 0:
+            self.order(n, "leave")
+            write_json(os.path.join(P.doll_state(n), "leave_order.json"), {"why": why, "t": now, "name": name}, 0o644)
+            self.leaving[n] = now + max(grace, self.leave_timeout[self.ranked.get(h, False)])
+            self.leave_why[n] = why
+            self.log("bot %d: doll %s (slot %s) leaves: %s (END BATTLE first; its game ended once it is out of the room, "
+                     "in %.0f s at most)" % (h, name, st.get("slot", "?"), why, self.leaving[n] - now), h=h)
+            return
+        self.end_doll(h, n, why)
+
+    def end_doll(self, h, n, why, stop=True):
+        st = self.doll_started(n) or {}
+        name = st.get("name", "?")
+        if stop:
+            svc.stop(svc.doll_unit(n))
+        self.leaving.pop(n, None)
+        self.leave_why.pop(n, None)
+        self.dropped.discard(n)
+        self.started.pop(n, None)
+        for f in ("start.json", "leave_order.json"):
+            try:
+                os.unlink(os.path.join(P.doll_state(n), f))
+            except OSError:
+                pass
+        event(h, "doll_leave", name, why)
+        self.log("bot %d: doll %s %s (%s)" % (h, name, "stopped" if stop else "ended by itself", why), h=h)
+
+    def forced(self, h, n, why):
+        """The safety net of every leave: a doll still in the room at its limit (its END BATTLE did not work) is cut from
+        its lobby (the doll gate's `drop`): its own game then leaves the match and the host's game drops it at once
+        (0.2 to 0.3 s); its instance is stopped when it is out of the room (finish_leaves),
+        DOLL_DROP_S later at most. Without a gate to ask, and in a Real Combat room, its instance is stopped now, and the host's game drops it
+        after its 30 s P2P time-out. Said as a forced leave."""
+        st = self.doll_started(n) or {}
+        s = P.doll_of(n)[1]
+        said = "bot %d: forced leave: doll %s (slot %s) was told to leave (%s) and is still in the room at its limit: " % (
+            h, st.get("name", "?"), s, why)
+        # (a Real Combat room keeps the leave by the menu: no cut there, the project's decision of 22/12)
+        if n not in self.dropped and not self.ranked.get(h) and self.gate_drop(h, s):
+            self.dropped.add(n)
+            now = self.clock()
+            self.leaving[n], self.leave_why[n] = now + DROP_S, why + "_forced"
+            write_json(os.path.join(P.doll_state(n), "leave_order.json"), {"why": why + "_forced", "t": now,
+                                                                           "name": st.get("name", "?")}, 0o644)
+            self.log(said + "its lobby connection is cut", "W", h=h)
+            return
+        self.log((said + "its game is stopped") if n not in self.dropped else
+                 "bot %d: doll %s (slot %s) is still in the room %d s after its lobby connection was cut: its game is stopped" % (
+                     h, st.get("name", "?"), s, DROP_S), "W", h=h)
+        self.end_doll(h, n, why if why.endswith("_forced") else why + "_forced")
+
+    def gate_drop(self, h, s):
+        """mpo-dollgate drop: host h's doll gate closes doll s's lobby connection. True when it did."""
+        srv = C.server()
+        cmd = shlex.split(srv.get("DOLLGATE_CMD") or "%s %s" % (sys.executable, os.path.join(P.HOME, "mpo-dollgate")))
+        try:
+            p = subprocess.run(cmd + ["drop"] + C.gate_args(h, srv) + [str(s)], capture_output=True, text=True, timeout=8,
+                               env=dict(os.environ, MPOHOST_LIB=os.path.join(P.HOME, "py")))
+            if p.returncode == 0 and json.loads(p.stdout.strip().splitlines()[-1]).get("ok") is True:
+                return True
+            self.log("bot %d: the doll gate did not cut doll %d: %s" % (h, s, ((p.stdout + p.stderr).strip().splitlines() or ["no answer"])[-1][:200]), "W", h=h)
+            return False
+        except (OSError, ValueError, IndexError, subprocess.TimeoutExpired):
+            return False
+
+    def finish_leaves(self, h, now, in_room, doll_active):
+        """The leaves under way of host h's dolls: ended by itself, out of the room (its instance ended now), or timed out."""
+        done = []
+        for n, due in list(self.leaving.items()):
+            if P.doll_of(n)[0] != h:
+                continue
+            s = P.doll_of(n)[1]
+            why = self.leave_why.get(n, "seat")
+            if not doll_active.get(n):
+                self.end_doll(h, n, why, stop=False)
+            elif s not in in_room:
+                self.end_doll(h, n, why)
+            elif now >= due:
+                self.forced(h, n, why)
+            else:
+                continue
+            done.append((n, why))
+        return done
+
+    def astray(self, h, n, st, now, srv):
+        """A doll whose game runs but that is not in the room: its join failed, or it lost the host's or the lobby's
+        connection and stands in a menu. Its brain ends its own run when it sees that; this is the net below it: after a
+        time that no join takes, its game is stopped, and a new one starts as after a crash (at once, then with growing
+        pauses). True when it was stopped."""
+        t0 = float(st.get("t") or 0)
+        was_in = self.last_in.get(n, 0) >= t0 > 0
+        since = max(t0, self.room_up.get(h, now), self.last_in.get(n, 0) if was_in else 0, self.idle.get(n, 0))
+        most = C.ival(srv, "DOLL_OUT_MAX_S", 120) if was_in else C.ival(srv, "DOLL_JOIN_MAX_S", 600)
+        if now - since < most:
+            return False
+        mark = os.path.join(P.doll_state(n), "crashed.json")
+        old = read_json(mark, {}) or {}
+        row = int(old.get("n", 0)) + 1 if now - old.get("t", 0) / 1000.0 < 1800 else 1
+        write_json(mark, {"t": int(now * 1000), "n": row, "name": st.get("name", "?"), "rc": None, "why": "not in the room"}, 0o644)
+        self.log("bot %d: doll %s (slot %s) runs but %s: its game is stopped and a new one starts (%d in a row)" % (
+            h, st.get("name", "?"), st.get("slot", "?"), "has been out of the room for %d s" % (now - since) if was_in else
+            "did not get into the room in %d s" % (now - since), row), "W", h=h)
+        self.end_doll(h, n, "astray")
+        return True
+
+    # ---- dolls that are not started: ejected, or a profile that does not fit the room
+    def unit_out(self, h, n, game, disc):
+        """Why doll n's profile (A22) keeps it out of host h's room, [] when it may join; read again only when one of
+        its files changed."""
+        def mt(p):
+            try:
+                return os.stat(p).st_mtime_ns
+            except OSError:
+                return 0
+        prof = UN.profile_path(n)
+        key = (h, game, disc, mt(prof), mt(os.path.join(P.bot_run(h), "game.src")), mt(P.bot_game(h)),
+               mt(os.path.join(UN.saves_dir(), disc or "", "template.json")), mt(os.path.join(P.CONF, "plausible.json")))
+        if not key[3]:
+            self.fits.pop(n, None)
+            return []
+        if n not in self.fits or self.fits[n][0] != key:
+            try:
+                why = UN.out_of_room(n, game, disc, C.room_settings(h, game))
+            except Fail:
+                why = []                      # tools/units is not installed: the doll plays the host's save, as before
+            self.fits[n] = (key, why)
+        return self.fits[n][1]
+
+    def kept_out(self, h, cfg, running, game, disc):
+        """({slot: reasons} whose profile does not fit the room, {slot} ejected and waiting for the owner) of the dolls
+        that are not running."""
+        units, ejected = {}, set()
+        for s in range(1, P.SLOTS + 1):
+            n = P.doll_number(h, s)
+            mark = os.path.join(P.doll_state(n), "ejected.json")
+            if s > cfg["count"]:
+                UN.drop(n, "ejected.json")          # its slot was taken away: a doll put back there may join
+                continue
+            if s in running:
+                continue
+            name = cfg["slots"][s - 1]["name"]
+            if os.path.exists(mark):
+                ejected.add(s)
+                continue
+            why = self.unit_out(h, n, game, disc)
+            if why:
+                units[s] = why
+            if why != self.outs.get(n, []):
+                if why:
+                    self.log("bot %d: doll %s (slot %d) stays out: its unit does not fit the room: %s" % (
+                        h, name, s, "; ".join("%s: %s" % (r["path"], r["text"]) for r in why[:3])), "W", h=h)
+                    event(h, "unit_out", name, why[0]["path"], why[0]["code"])
+                self.outs[n] = why
+        return units, ejected
+
+    def order(self, n, line):
+        path = os.path.join(P.doll_inst(n), "command")
+        try:
+            if os.path.isdir(os.path.dirname(path)) and not os.path.islink(path):
+                own.append(path, line + "\n")
+                return True
+        except OSError:
+            pass
+        return False
+
+    def pass_host(self, h, srv, now, host_active, doll_active, budget):
+        cfg = C.load_dolls(h)
+        settings, _, _ = C.load_settings(h)
+        game, disc = C.host_game(h)
+        C.names_files(h, cfg, srv)
+        px = C.proxy_status(h) if host_active else {}
+        created = bool(px.get("created")) and host_active
+        is_ranked = bool(px.get("real_combat")) if created else G.ranked(settings)
+        self.ranked[h] = is_ranked
+        real = len(px.get("real_players") or {}) if created else 0
+        if created:
+            self.room_seen[h] = now
+            self.room_up.setdefault(h, now)
+        else:
+            self.room_up.pop(h, None)
+        if real > 0:
+            self.last_real[h] = now
+        in_room = set()
+        for uid in (px.get("dolls") or {}) if created else {}:
+            try:
+                s = P.slot_of_id(int(uid, 16))
+            except ValueError:
+                continue
+            if s:
+                in_room.add(s)
+        pseats = px.get("seats") if created and isinstance(px.get("seats"), dict) else None
+        orders = {}
+        for uid, o in ((pseats or {}).get("orders") or {}).items():
+            try:
+                s = P.slot_of_id(int(uid, 16))
+            except ValueError:
+                continue
+            if s:
+                orders[s] = o
+        max_players = C.max_players(px, settings)
+        takes = str(srv.get("HOST_TAKES_SEAT", "auto"))
+        host_takes_seat = (str(srv.get("HOST_ONLY", "1")) != "1") if takes == "auto" else takes != "0"
+        keep = str(srv.get("DOLL_KEEP_SEAT", "1")) != "0" and cfg["seat_for_player"]
+        play_alone = str(srv.get("DOLL_PLAY_ALONE", "0")) == "1"
+        # dolls that join a room with no real player in it and wait there (the seat signal's `play` false: no round alone)
+        waits = str(srv.get("DOLL_WAIT_IN_ROOM", "1")) == "1"
+        alone_grace = C.ival(srv, "DOLL_ALONE_GRACE_S", 60)
+        real_lately = real > 0 or (h in self.last_real and now - self.last_real[h] < alone_grace)
+        running = {}
+        for s in range(1, P.SLOTS + 1):
+            n = P.doll_number(h, s)
+            if doll_active.get(n):
+                running[s] = self.doll_started(n) or {"t": 0, "name": cfg["slots"][s - 1]["name"]}
+        # stops: removed slots, renames, a host without its room
+        for s, st in sorted(running.items()):
+            n = P.doll_number(h, s)
+            if n in self.leaving:
+                continue                  # a leave under way (finish_leaves)
+            again = os.path.join(P.doll_state(n), "owner_leave.json")
+            if os.path.exists(again):
+                # the owner's `doll-order leave`: it goes and comes back at once as it is set now (its new unit)
+                UN.drop(n, "owner_leave.json")
+                if s <= cfg["count"]:
+                    self.stop_doll(h, n, "owner", now=now, in_room=s in in_room)
+                    self.back_after.pop(n, None)
+                    running.pop(s)
+                    continue
+            if s > cfg["count"]:
+                self.stop_doll(h, n, "removed", now=now, in_room=s in in_room)
+                running.pop(s)
+            elif st.get("name") and st["name"] != cfg["slots"][s - 1]["name"]:
+                event(h, "rename", st["name"], cfg["slots"][s - 1]["name"])
+                self.log("bot %d: doll %s is now called %s: it leaves and comes back under its new name" % (
+                    h, st["name"], cfg["slots"][s - 1]["name"]), h=h)
+                self.stop_doll(h, n, "rename", now=now, in_room=s in in_room)
+                self.back_after.pop(n, None)
+                running.pop(s)
+            else:
+                eff = D.effective(cfg, s, is_ranked)
+                want_lv = "level auto" if eff["auto"] else "level %d" % eff["level"]
+                if st.get("order_level") and st["order_level"] != want_lv:
+                    if self.order(n, want_lv):
+                        st["order_level"] = want_lv
+                        self.log("bot %d: doll %s %s" % (h, st.get("name"), want_lv), h=h)
+        for s in in_room:
+            self.last_in[P.doll_number(h, s)] = now
+        if pseats and len(in_room) >= min(cfg["count"], int(pseats.get("dolls_wanted", 0))):
+            for s in running:                 # nobody more is wanted now: the others stand ready in the lobby
+                self.idle[P.doll_number(h, s)] = now
+        if created:
+            for s, st in sorted(running.items()):
+                n = P.doll_number(h, s)
+                if s not in in_room and n not in self.leaving and s not in orders and self.astray(h, n, st, now, srv):
+                    running.pop(s)
+        code, why = "", ""
+        if not host_active:
+            code, why = "host_stopped", "bot %d is stopped" % h
+        elif not created:
+            code, why = "not_hosting", "bot %d has no room yet" % h
+        elif str(srv.get("DOLLGATE", "1")) == "0":
+            code, why = "gate_off", "DOLLGATE=0 (server.env): the dolls have no lobby"
+        gone = (not created) and now - self.room_seen.get(h, 0) > ROOM_GONE_S
+        if code and gone:
+            for s in sorted(running):
+                self.stop_doll(h, P.doll_number(h, s), "room_gone" if host_active else "host_stopped", now=now)
+            running.clear()
+        plan = D.seats_plan(max_players, host_takes_seat, real, cfg["count"], len(running), keep,
+                            play_alone, real_lately or waits)
+        if pseats:
+            # the proxy's seat rule (hostnet/seats.py) is the one that counts; the manager only adds the processes
+            want = min(cfg["count"], int(pseats.get("dolls_wanted", 0)))
+            if not (pseats.get("play") or play_alone or real_lately or waits):
+                want = 0
+            elif real == 0 and not play_alone:
+                # nobody real is in: as many as when one is, so that no doll has to go the moment he comes
+                want = min(want, max(0, int(pseats.get("seats", 0)) - int(pseats.get("keep", 1)) - 1))
+            plan.update(seats=int(pseats.get("seats", plan["seats"])), want=want, leave=0,
+                        free_for_dolls=max(0, int(pseats.get("seats", 0)) - real - int(pseats.get("keep", 1))))
+            plan["why"] = "" if want >= cfg["count"] else (
+                "no real player in the room (dolls never play a round alone)" if want == 0 and real == 0 else
+                "%d seat(s), %d real player(s), %d kept free: room for %d of %d dolls" % (
+                    plan["seats"], real, int(pseats.get("keep", 1)), want, cfg["count"]))
+            grace = C.ival(srv, "DOLL_LEAVE_GRACE_S", 30) if is_ranked else C.ival(srv, "DOLL_LEAVE_GRACE_VR_S", 15)
+            told = {}
+            for s, o in orders.items():
+                n = P.doll_number(h, s)
+                key = (n, float(o.get("since") or 0))
+                # the order's time by the clock as it is now: one of the future was given before the clock was set back
+                since = told[key] = self.told.get(key, key[1] if 0 < key[1] <= now + 5 else now)
+                # an order given before this doll's game was started is about the one before it (a renamed doll's old
+                # game stays in the host's room until the host's game drops it, about 30 s)
+                if s in running and since < float(running[s].get("t") or 0):
+                    continue
+                if s in running and now - since >= grace and n not in self.leaving:
+                    if s in in_room:
+                        self.forced(h, n, o.get("reason") or "seat")
+                    else:
+                        self.stop_doll(h, n, o.get("reason") or "seat", now=now)
+                    running.pop(s, None)
+                    if o.get("reason") != "rename":
+                        self.back_after[n] = now + C.ival(srv, "DOLL_BACK_S", 20)
+            self.told = {**{k: v for k, v in self.told.items() if P.doll_of(k[0])[0] != h}, **told}
+            # a doll for which there is no seat now stands ready in the lobby (its door is shut, `doors`), so that it is in the room within
+            # seconds when somebody leaves; only where the dolls wait, and not beyond what the server can carry
+            ready = max(want, cfg["count"]) if waits and want + real > 0 and budget["members"] <= budget["members_max"] else want
+            extra = [x for x in sorted(running, key=lambda x: (running[x].get("t", 0), x), reverse=True)
+                     if x not in in_room and x not in orders][:max(0, len(running) - ready)]
+            for x in extra:
+                n = P.doll_number(h, x)
+                self.stop_doll(h, n, "seat" if real else "alone", now=now)
+                running.pop(x, None)
+                self.back_after[n] = now + C.ival(srv, "DOLL_BACK_S", 20)
+        if not code and plan["why"]:
+            code = "seats"
+            why = "bot %d: %s" % (h, plan["why"])
+        # the newest dolls leave first (a real player took the last seat)
+        if not code or code == "seats":
+            if plan["leave"] > 0 and created:
+                newest = sorted(running, key=lambda s: (running[s].get("t", 0), s), reverse=True)[:plan["leave"]]
+                grace = C.ival(srv, "DOLL_LEAVE_GRACE_S", 30) if is_ranked else 0
+                for s in newest:
+                    n = P.doll_number(h, s)
+                    self.stop_doll(h, n, "seat" if real else "alone", grace=grace, now=now, in_room=s in in_room)
+                    if n not in self.leaving:
+                        running.pop(s, None)
+                        self.back_after[n] = now + C.ival(srv, "DOLL_BACK_S", 20)
+                event(h, "seat", str(real), str(len(running)), str(plan["kept"]))
+        # the leaves under way: out of the room (or ended by itself) -> its instance ended; else after the timeout
+        for n, why in self.finish_leaves(h, now, in_room, doll_active):
+            running.pop(P.doll_of(n)[1], None)
+            if not why.startswith(("rename", "owner")) and n not in self.back_after:
+                self.back_after[n] = now + C.ival(srv, "DOLL_BACK_S", 20)
+        self.doors(h, now, created, px, running, in_room, real, plan["want"] if pseats else None)
+        # a start, when one is due; an ejected doll's seat stays empty (no other doll takes it)
+        started = None
+        units_out, ejected = self.kept_out(h, cfg, running, game, disc)
+        ready = plan["want"]
+        if pseats and waits and created:
+            ready = max(ready, cfg["count"] - len(units_out))
+        if created and code in ("", "seats") and len(running) < plan["want"]:
+            names = lambda ss: ", ".join(cfg["slots"][s - 1]["name"] for s in sorted(ss))      # noqa: E731
+            if ejected:
+                code, why = "ejected", "bot %d: %s ejected from the room: the seat stays empty until the owner brings the doll back" % (
+                    h, names(ejected))
+            elif units_out:
+                code, why = "unit", "bot %d: %s: the unit does not fit the room" % (h, names(units_out))
+        if created and not code.startswith(("host", "not", "gate")) and len(running) < ready - len(ejected):
+            gap = C.ival(srv, "DOLL_START_GAP_S", 20)
+            if budget["members"] >= budget["members_max"]:
+                if len(running) < plan["want"] - len(ejected):
+                    code, why = "server_full", CAP.full_why(budget)
+            elif C.gate_weapons(h) == "none":
+                # its game would stop at the log-in ("Could not connect to the server", P607): the doll gate asks for them again by itself
+                code, why = "weapon_values", ("bot %d: SaveMGO's web does not give the weapon values and there is no copy of them here yet: no doll "
+                                              "can log in; asked again by itself" % h)
+            elif now - self.last_start >= gap:
+                for s in range(1, cfg["count"] + 1):
+                    n = P.doll_number(h, s)
+                    if s in running or n in self.leaving or s in ejected or s in units_out:
+                        continue
+                    if now < self.back_after.get(n, 0):
+                        continue
+                    oos = read_json(os.path.join(P.doll_state(n), "out_of_soldiers.json"))
+                    if oos and 0 <= now - oos.get("t", 0) / 1000.0 < C.ival(srv, "DOLL_RESTORE_S", 60):
+                        continue
+                    # after a crash: fresh at once; from the second in a row, a pause that doubles (20 s .. 5 min)
+                    cr = read_json(os.path.join(P.doll_state(n), "crashed.json"))
+                    row = int(cr.get("n", 1)) if cr else 0
+                    if row > 1 and 0 <= now - cr.get("t", 0) / 1000.0 < min(
+                            300, C.ival(srv, "DOLL_CRASH_BACK_S", 20) * 2 ** min(8, row - 2)):
+                        continue
+                    # its seat file still holds a leave order about its previous game (the host's game drops that
+                    # one up to 30 s later): a new game would read it and leave at once; wait
+                    sig = read_json(os.path.join(C.seats_dir(h), "doll%d.json" % s), {}) or {}
+                    if sig.get("leave") and sig.get("room") is not False and sig.get("in_room"):
+                        continue
+                    if not disc or not os.path.isfile(os.path.join(srv["DISC_DIR"], disc + ".iso")):
+                        code, why = "no_disc", "bot %d: its disc image %s.iso is not in %s" % (h, disc or "?", srv["DISC_DIR"])
+                        break
+                    started = self.start_doll(h, s, n, cfg, settings, game, disc, is_ranked, srv, now)
+                    running[s] = started
+                    budget["members"] += 1
+                    break
+        if code and self.said.get(h) != (code, why):
+            self.said[h] = (code, why)
+            self.log("bot %d: dolls waiting: %s" % (h, why or code), h=h)
+        elif not code and self.said.get(h):
+            self.said.pop(h, None)
+        return {"waiting_code": code, "waiting_why": why, "seats": plan["seats"], "real": real, "kept": plan["kept"],
+                "free_for_dolls": plan["free_for_dolls"], "dolls_set": cfg["count"], "dolls_running": len(running),
+                "dolls_in_room": len(in_room), "in_room": sorted(in_room), "running": sorted(running),
+                "want": plan["want"], "units_out": {str(s): w for s, w in units_out.items()}, "ejected": sorted(ejected),
+                "created": created, "ranked": is_ranked, "max_players": max_players,
+                "pace": self.pace_of(h, now, budget["members"], running),
+                "host_active": host_active}
+
+    def doors(self, h, now, created, px, running, in_room, real, want=None):
+        """Who may enter the room now. The game has a race of its own: a round that starts again while somebody is still on his way in can leave
+        him outside for good (he reads "host connection lost" 64 s later; the project's notes). So the dolls enter one after the other, the next
+        once the one before has a team, so a soldier, and none while a real player is on his way in; ENTER_S at most for each, so that one that is
+        stuck does not hold up the others. A doll's game waits at JOIN GAME until its door file is there (scenario.doll_scenario). want: with as many
+        in the room as belong there now, every door is shut: the others stand ready."""
+        gate = C.gate_dolls(h)
+        on_the_way = [u for u, t in (px.get("entering") or {}).items() if created and t and 0 <= now - float(t) < ENTER_S]
+        slot, since = self.door.get(h) or (None, 0)
+        if slot is not None and (slot not in running or slot in in_room or now - since >= ENTER_S or on_the_way or not created):
+            slot = None
+        full = want is not None and len(in_room) >= want
+        if full:
+            slot = None
+        if gate is None:                    # (a gate that does not say who is in its lobby: as before, everybody)
+            open_ = set(running) if created and not full else set()
+        else:
+            if slot is None and created and not on_the_way and not full:
+                wait = [s for s in running if s not in in_room and gate.get(s)]
+                if wait:
+                    slot, since = min(wait, key=lambda s: (self.turn.get((h, s), 0), s)), now
+                    self.turn[(h, slot)] = now
+            open_ = {slot} if slot is not None else set()
+        self.door[h] = (slot, since)
+        for s in range(1, P.SLOTS + 1):
+            path = C.door_path(P.doll_number(h, s))
+            there = os.path.exists(path)
+            try:
+                if s in open_ and not there:
+                    write_json(path, {"t": now_ms()}, 0o644)
+                elif there and s not in open_:
+                    os.unlink(path)
+            except OSError as e:
+                self.log("bot %d: the door of doll %d: %s" % (h, s, e.strerror or e), "W")
+
+    def start_doll(self, h, s, n, cfg, settings, game, disc, is_ranked, srv, now):
+        eff = D.effective(cfg, s, is_ranked)
+        # the room: its host's run (a host start writes run/started); a doll takes its other UDP port at every start in
+        # the same room (config.doll_next_port: a rejoin on the port of its previous life fails and drops another member)
+        room = (read_text(os.path.join(P.bot_run(h), "started"), "") or "").strip()
+        port, alt = C.doll_next_port(n, room, srv)
+        unit = read_json(os.path.join(P.doll_state(n), "unit.json"))
+        names = [sl["name"] for sl in cfg["slots"][:cfg["count"]]]
+        st = {"host": h, "slot": s, "doll": n, "name": cfg["slots"][s - 1]["name"], "account": C.doll_account(s),
+              "user_id": "0x%08X" % P.doll_user_id(s), "game": game, "disc": disc, "port": port, "port_alt": alt,
+              "instance": C.ival(srv, "INSTANCE_BASE", 0) + C.instance_of_port(port),
+              "level": eff["level"], "auto": eff["auto"], "lo": eff["lo"], "hi": eff["hi"], "team": eff["team_name"],
+              "ranked": is_ranked, "unit_size": len(unit["soldiers"]) if unit and unit.get("soldiers") else 0,
+              "doll_names": ",".join([D.name_prefix()] + names),
+              "order_level": "level auto" if eff["auto"] else "level %d" % eff["level"], "t": now}
+        own.make_dirs(P.doll_state(n))
+        write_json(os.path.join(P.doll_state(n), "start.json"), st, 0o644)
+        try:
+            os.unlink(os.path.join(P.doll_state(n), "out_of_soldiers.json"))
+        except OSError:
+            pass
+        svc.start(svc.doll_unit(n))
+        self.started[n] = st
+        self.last_start = now
+        event(h, "doll_join", st["name"], "start", eff["said"])
+        self.log("bot %d: doll %s (slot %d, doll %d, UDP %d%s) starts: level %s, team %s%s" % (
+            h, st["name"], s, n, port, ", its second port" if alt else "", eff["said"], eff["team_name"],
+            ", ranked room" if is_ranked else ""), h=h)
+        return st
+
+
+def main(argv):
+    once = "--once" in argv
+    interval = 2.0
+    if "--interval" in argv:
+        interval = float(argv[argv.index("--interval") + 1])
+    m = Manager()
+    m.log("mpodoll-manager: started (pass every %.1f s)" % interval)
+    own.clear_locks()
+    while True:
+        try:
+            m.tick()
+        except Exception as e:  # noqa: BLE001 - one bad pass must not end the manager
+            m.log("mpodoll-manager: pass failed: %s: %s" % (type(e).__name__, e), "E")
+        if once:
+            return 0
+        time.sleep(interval)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

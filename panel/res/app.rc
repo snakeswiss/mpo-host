@@ -1,0 +1,43 @@
+// MPO Host.exe: icon, fonts, SaveMPO logo, manifest, version.
+#include <windows.h>
+#include "resource.h"
+#include "../src/version.h"
+
+IDI_APP ICON "app.ico"
+IDR_FONT_REGULAR RCDATA "../fonts/BarlowCondensed-Regular.ttf"
+IDR_FONT_BOLD RCDATA "../fonts/BarlowCondensed-Bold.ttf"
+IDR_FONT_MONO RCDATA "../fonts/FiraMono-Regular.ttf"
+IDR_FONT_JA RCDATA "../fonts/MPLUS1p-Regular.ttf"
+IDR_FONT_JA_BOLD RCDATA "../fonts/MPLUS1p-Bold.ttf"
+IDR_FONT_CYR RCDATA "../fonts/FiraSansCondensed-Regular.ttf"
+IDR_FONT_CYR_BOLD RCDATA "../fonts/FiraSansCondensed-Bold.ttf"
+IDR_LOGO RCDATA "savempo.png"
+CREATEPROCESS_MANIFEST_RESOURCE_ID RT_MANIFEST "app.manifest"
+
+VS_VERSION_INFO VERSIONINFO
+FILEVERSION MPOHOST_VERSION_RC
+PRODUCTVERSION MPOHOST_VERSION_RC
+FILEFLAGSMASK 0x3fL
+FILEFLAGS 0x0L
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+FILESUBTYPE 0x0L
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904b0"
+        BEGIN
+            VALUE "CompanyName", "SaveMGO community"
+            VALUE "FileDescription", "MPO Host: the SaveMGO MPO and MPO+ dedicated host's control panel"
+            VALUE "FileVersion", MPOHOST_VERSION
+            VALUE "InternalName", "MPO Host"
+            VALUE "OriginalFilename", "MPO Host.exe"
+            VALUE "ProductName", "MPO Host"
+            VALUE "ProductVersion", MPOHOST_VERSION
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

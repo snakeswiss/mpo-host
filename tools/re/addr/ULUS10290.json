@@ -1,0 +1,2587 @@
+{
+ "schema": "mpo-host.addr.v1",
+ "disc": "ULUS10290",
+ "game": "MPO+",
+ "region": "US",
+ "globals": {
+  "stage_name": "0x0897464C",
+  "tick": "0x089A5770",
+  "step": "0x08976FF4",
+  "mode": "0x08977004",
+  "interval": "0x0897723C",
+  "gv": "0x089771F0",
+  "session": "0x089C22D0",
+  "my_id": "0x089C2358",
+  "varsets": "0x089C4D74",
+  "room": "0x089C3380",
+  "pset": "0x089C3418",
+  "set_after_psets": "0x089C45E8",
+  "plus_pset": "0x089C47A0",
+  "set22": "0x089C4BB0",
+  "mm": "0x089CA450",
+  "slot_copy": "0x089CA510",
+  "work_pool": "0x089CA538",
+  "char_list": "0x08A98D00",
+  "char_rec": "0x08A98D40",
+  "holders": "0x08A98310",
+  "screen": "0x08A17A50",
+  "status": "0x089D9880",
+  "online": "0x089BE048",
+  "noise_list": "0x089D9954",
+  "pad_game": "0x089E5C64",
+  "pad_logical": "0x089E5CAC",
+  "rings": "0x089A5830",
+  "stage_bases": "0x0898432C",
+  "stage_base": "0x0898432C",
+  "trap_chain": "0x089C319C",
+  "pickup_manager": "0x089CA458",
+  "magazine_manager": null,
+  "gako_manager": null,
+  "claymore_manager": null,
+  "tnt_manager": "0x089CD920",
+  "damage_table": "0x08978D40",
+  "no_weapon": "0x08A98CA0"
+ },
+ "work": {
+  "size": "0x1140",
+  "fields": {
+   "net_id": "0x40",
+   "ctrl": "0x4C",
+   "act": "0x60",
+   "body": "0x100",
+   "facing": "0x220",
+   "pos": "0x230",
+   "motion": "0x1E0",
+   "pad": "0x720",
+   "held": "0x724",
+   "stick": "0x732",
+   "heading": "0x734",
+   "stick_mag": "0x738",
+   "fpv_yaw": "0x748",
+   "lock_dir": "0x960",
+   "inventory": "0x974",
+   "view": "0xBB0",
+   "fpv_flag": "0xBC4",
+   "aim_a": "0xBC8",
+   "aim_b": "0xBCC",
+   "id": "0xBE8",
+   "id2": "0xBEA",
+   "life": "0xBEC",
+   "life_max": "0xBEE",
+   "stamina": "0xBF0",
+   "stamina_max": "0xBF4",
+   "member": "0xF98",
+   "head_pt": "0xF20",
+   "fulton_block": "0xFF4",
+   "holder": "0x1050",
+   "weapon": "0x1054",
+   "item": "0x1058",
+   "name_tag": "0x1028",
+   "combat_step": "0xE71",
+   "cqc_step": "0xE77",
+   "thrown_step": "0xE78",
+   "record": "0x1060",
+   "flags_4": "0xBC0"
+  }
+ },
+ "room": {
+  "size": "0x98",
+  "fields": {
+   "phase": "0x0",
+   "weapon_bits": "0x4",
+   "rotation": "0x10",
+   "max_players": "0x30",
+   "flags": "0x40",
+   "entry": "0x46",
+   "secs_left": "0x4C",
+   "teams": "0x52",
+   "round_time": "0x74",
+   "tickets": "0x8A"
+  }
+ },
+ "pset": {
+  "stride": "0x1C8",
+  "count": 10,
+  "fields": {
+   "team": "0x1",
+   "name": "0x2",
+   "counters": "0x14",
+   "totals": "0x64",
+   "soldier_type": "0xF4",
+   "soldier_name": "0x100",
+   "soldier_life": "0x114",
+   "soldier_stamina": "0x11C",
+   "soldier_grades": "0x130",
+   "soldier_equip": "0x13C",
+   "slots": "0x178"
+  }
+ },
+ "mm": {
+  "a4": "0xA4",
+  "state_time": "0xB0",
+  "rule": "0xE1",
+  "phase": "0x30C",
+  "timer_ptr": "0x31C",
+  "leave_reason": "0x334"
+ },
+ "holder": {
+  "stride": "0x110",
+  "count": 9,
+  "instances_ptr": "0x40",
+  "instance_stride": "0x2C",
+  "instance_count": 4,
+  "instance": {
+   "flags": "0x0",
+   "id_attr": "0x10",
+   "reserve": "0x14",
+   "reserve_max": "0x18",
+   "magazine": "0x1C",
+   "magazine_max": "0x20"
+  }
+ },
+ "consts": {
+  "act_stand": "0x1",
+  "act_dead": "0x44",
+  "act_unspawned": "0xFFFF",
+  "act_down": [
+   "0x32",
+   "0x3B",
+   "0x3E"
+  ],
+  "act_fulton": [
+   "0xA8",
+   "0xA9"
+  ],
+  "held_l": "0x400",
+  "held_r": "0x800",
+  "view_fpv": "0x80",
+  "aim_locked": "0x8000",
+  "aim_free": "0x4000",
+  "room_real_combat": "0x10000",
+  "pad_fulton": "0x401"
+ },
+ "radar": {
+  "update_fn": "0x0892E094",
+  "mark_builder": "0x0892EEC0",
+  "tag": "CODE",
+  "handle": "0x089D0940",
+  "note": "Surround Indicator: actor = handle pair (first word << 4), else the actor whose GV ring node +4 = update_fn; radar object = actor + 0x40",
+  "objective": {
+   "x": "0x8C8 f32",
+   "z": "0x8CC f32",
+   "flags": "0x8D0 u32: 0x2 on, 0x4 own carrier",
+   "drawn": "direction only",
+   "set_on": "0x0892F550",
+   "set_carrier": "0x0892F600",
+   "set_place": "0x0892F680",
+   "tag": "CODE (RE, RE)"
+  },
+  "count": "0x8D4",
+  "marks": "0x8E0",
+  "mark_stride": "0x10",
+  "colours": "0x9E0",
+  "flags": "0xA20",
+  "max_marks": 16,
+  "noise": {
+   "events": "globals.noise_list",
+   "event_stride": "0x20",
+   "event_count": 12,
+   "near_m": 5,
+   "far_m": 70,
+   "fade": "strength = level strength x (1 - (d - near) / (far - near)), horizontal d; full up to near, none beyond far",
+   "sectors": 40,
+   "sector": "trunc(atan2(dx, dz) x 40 / (2 pi) + 0.5) mod 40 (9 degrees each)",
+   "ring": "d / 5 m up to 20 m (0..4), beyond 20 m the outer ring",
+   "silent_levels": [
+    0,
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    26
+   ],
+   "percent_80": [
+    10,
+    11,
+    25,
+    27,
+    28,
+    29,
+    30,
+    31,
+    32,
+    33,
+    34,
+    35,
+    37,
+    50,
+    51
+   ],
+   "percent_100": "every other level (75..77, 90..94 in the script; the rest by default)",
+   "step_heard": 11,
+   "step_silent": 1,
+   "shot": 76,
+   "shot_silenced": 10,
+   "impact": 51,
+   "red_segments": 8,
+   "red_ring_m": [
+    5,
+    10,
+    15,
+    20
+   ],
+   "red_rgb": [
+    [
+     240,
+     20,
+     12
+    ],
+    [
+     192,
+     16,
+     8
+    ],
+    [
+     108,
+     24,
+     32
+    ],
+    [
+     12,
+     24,
+     76
+    ],
+    [
+     0,
+     0,
+     0
+    ]
+   ],
+   "damage_direction": "no display of its own: the shot noise is what points at the shooter",
+   "tag": "CODE + FILE (stage scripts of all six discs, same values)"
+  }
+ },
+ "member_change": {
+  "allowed": "set22 byte 0 bit 0x2 (MEMBER CHANGE row); the round must run (match manager +0x660 = 1)",
+  "input": [
+   "hold SELECT (the command bar is open while SELECT is held)",
+   "press TRIANGLE while SELECT is held",
+   "release: the member list stays open",
+   "UP / DOWN to the wanted member (list = squad order without the soldier in play)",
+   "CIRCLE"
+  ],
+  "requested": "0x0897859C",
+  "squad_list_gv": "0x7E4",
+  "squad_entry_stride": "0x20",
+  "squad_entry_flags": "0x8",
+  "squad_flag_available": "0x100",
+  "squad_flag_lost_rc": "0x200",
+  "current_member_work": "0xF98",
+  "swap_act": "0x3",
+  "swap_ticks": 40,
+  "bar_update_stage_offset_n02kai_us": "0x28B08",
+  "bar_state": "actor +0x44 (1 open, 4 list)",
+  "bar": {
+   "ring": 10,
+   "first_words": [
+    "0x27BDFFC0",
+    "0xAFB10024",
+    null,
+    null,
+    "0xAFBF0030",
+    "0x00808821"
+   ],
+   "state": "+0x44 u32: 0 closed, 1 open, 2 radio, 4 members, 5 chat, 6 screenshot, 7 motions",
+   "member_count": "+0xDC4 u32",
+   "member_index": "+0xDC8 u32 x count",
+   "motion_count": "+0xDE0 u32",
+   "motion_ids": "+0xDE4 u32 x count",
+   "closing_state": 3,
+   "row_id": "place in member_index / motion number",
+   "popup": "+0xDB8 / +0xDBC handle pair",
+   "note": "no fixed handle: walk actor ring 10 (globals.rings + 10 x 0x90) and compare the first words of the function at node +4",
+   "tag": "CODE"
+  },
+  "popup": {
+   "state": "+0xD4 u32 (0 opening, 1 / 2 open, 4 answered, 6 closing)",
+   "rows": "+0xF0 u32",
+   "list": "+0x100 / +0x104 handle pair -> W, row u32[u32[W +0x6C] +0x10], descriptor u32[u32[W +0x6C] +0x38] (count +0x10, rows +0x14; row 0x18: +0x10 id, +0x14 flags 0x18 = greyed)",
+   "used_by": [
+    "member change",
+    "motions"
+   ],
+   "tag": "CODE"
+  },
+  "note": "the new soldier comes in the same work: player set soldier name / type / life change about 2 s after CIRCLE"
+ },
+ "squad": {
+  "list_gv": "0x7E4",
+  "count": "0x0",
+  "entry_stride": "0x20",
+  "entry_flags": "0x8",
+  "entry_record": "0xC",
+  "member": "0x100",
+  "lost": "0x200",
+  "in_play": "0x800",
+  "index_in_play": "0x84",
+  "index_before": "0x88"
+ },
+ "host_settings": {
+  "rows": [
+   {
+    "row": 0,
+    "name": "MODE",
+    "options": [
+     [
+      "REAL COMBAT MODE (RC)",
+      1
+     ],
+     [
+      "VR MODE (VR)",
+      0
+     ]
+    ],
+    "field": "flags 0x40000 | 0x80000"
+   },
+   {
+    "row": 1,
+    "name": "FULTON RESTRICTION",
+    "options": [
+     [
+      "YES",
+      1
+     ],
+     [
+      "NO",
+      0
+     ]
+    ],
+    "field": "+0x2FC"
+   },
+   {
+    "row": 2,
+    "name": "WHITE FLAG RESTRICTION",
+    "options": [
+     [
+      "YES",
+      1
+     ],
+     [
+      "NO",
+      0
+     ]
+    ],
+    "field": "+0x2FD"
+   },
+   {
+    "row": 3,
+    "name": "MEMBER RESTRICTION",
+    "options": [
+     [
+      "1 OR MORE SOLDIERS",
+      1
+     ],
+     [
+      "2 OR MORE SOLDIERS",
+      2
+     ],
+     [
+      "3 OR MORE SOLDIERS",
+      3
+     ],
+     [
+      "4 SOLDIERS",
+      4
+     ]
+    ],
+    "field": "+0x2FE"
+   },
+   {
+    "row": 4,
+    "name": "RECOVERY SPEED",
+    "options": [
+     [
+      "1",
+      1
+     ],
+     [
+      "2",
+      2
+     ],
+     [
+      "3",
+      3
+     ],
+     [
+      "4",
+      4
+     ],
+     [
+      "5",
+      5
+     ]
+    ],
+    "field": "+0x2FF (stun recovery)"
+   },
+   {
+    "row": 5,
+    "name": "KICK TYPE",
+    "options": [
+     [
+      "IMMEDIATE",
+      0
+     ],
+     [
+      "VOTE",
+      1
+     ]
+    ],
+    "field": "+0x300"
+   },
+   {
+    "row": 6,
+    "name": "MEMBER CHANGE",
+    "options": [
+     [
+      "YES",
+      1
+     ],
+     [
+      "NO",
+      0
+     ]
+    ],
+    "field": "flags 0x200000"
+   },
+   {
+    "row": 7,
+    "name": "DAMAGE REVISION",
+    "options": [
+     [
+      "YES",
+      1
+     ],
+     [
+      "NO",
+      0
+     ]
+    ],
+    "field": "flags 0x800000"
+   },
+   {
+    "row": 8,
+    "name": "SURROUND INDICATOR DISPLAY",
+    "options": [
+     [
+      "DISPLAY ON",
+      0
+     ],
+     [
+      "DISPLAY OFF",
+      1
+     ]
+    ],
+    "field": "+0x25C bit 0x1000"
+   },
+   {
+    "row": 9,
+    "name": "HOST-ONLY",
+    "options": [
+     [
+      "YES",
+      1
+     ],
+     [
+      "NO",
+      0
+     ]
+    ],
+    "field": "+0xA7"
+   },
+   {
+    "row": 10,
+    "name": "UNIQUE CHARACTER",
+    "options": [
+     [
+      "ADD",
+      1
+     ],
+     [
+      "DON'T ADD",
+      0
+     ]
+    ],
+    "field": "flags 0x100"
+   },
+   {
+    "row": 11,
+    "name": "MAX NUMBER OF PLAYERS",
+    "options": [
+     [
+      "2",
+      2
+     ],
+     [
+      "3",
+      3
+     ],
+     [
+      "4",
+      4
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "6",
+      6
+     ]
+    ],
+    "field": "+0x265"
+   },
+   {
+    "row": 12,
+    "name": "VS RATING LIMIT",
+    "options": [
+     [
+      "NO",
+      0
+     ],
+     [
+      "-1000",
+      -1000
+     ],
+     [
+      "-2000",
+      -2000
+     ],
+     [
+      "-3000",
+      -3000
+     ],
+     [
+      "-4000",
+      -4000
+     ],
+     [
+      "-5000",
+      -5000
+     ],
+     [
+      "-6000",
+      -6000
+     ],
+     [
+      "-7000",
+      -7000
+     ],
+     [
+      "-8000",
+      -8000
+     ],
+     [
+      "-9000",
+      -9000
+     ],
+     [
+      "1000-",
+      1000
+     ],
+     [
+      "2000-",
+      2000
+     ],
+     [
+      "3000-",
+      3000
+     ],
+     [
+      "4000-",
+      4000
+     ],
+     [
+      "5000-",
+      5000
+     ],
+     [
+      "6000-",
+      6000
+     ],
+     [
+      "7000-",
+      7000
+     ],
+     [
+      "8000-",
+      8000
+     ],
+     [
+      "9000-",
+      9000
+     ]
+    ],
+    "field": "+0x27E kind / +0x280 value"
+   },
+   {
+    "row": 13,
+    "name": "FRIENDLY FIRE",
+    "options": [
+     [
+      "YES",
+      1
+     ],
+     [
+      "NO",
+      0
+     ]
+    ],
+    "field": "flags 0x1000"
+   },
+   {
+    "row": 14,
+    "name": "EJECT FOR KILLING TEAMMATE",
+    "options": [
+     [
+      "YES",
+      1
+     ],
+     [
+      "NO",
+      0
+     ]
+    ],
+    "field": "flags 0x10000"
+   },
+   {
+    "row": 15,
+    "name": "EJECT FOR BEING INACTIVE",
+    "options": [
+     [
+      "YES",
+      1
+     ],
+     [
+      "NO",
+      0
+     ]
+    ],
+    "field": "flags 0x8000"
+   },
+   {
+    "row": 16,
+    "name": "TEAM AUTO-BALANCE",
+    "options": [
+     [
+      "YES",
+      1
+     ],
+     [
+      "NO",
+      0
+     ]
+    ],
+    "field": "flags 0x4000"
+   },
+   {
+    "row": 17,
+    "name": "DEATHMATCH: ROUND TIME (MINUTES)",
+    "options": [
+     [
+      "3",
+      3
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "10",
+      10
+     ],
+     [
+      "15",
+      15
+     ],
+     [
+      "20",
+      20
+     ],
+     [
+      "30",
+      30
+     ],
+     [
+      "60",
+      60
+     ],
+     [
+      "90",
+      90
+     ]
+    ],
+    "field": "+0x28C"
+   },
+   {
+    "row": 18,
+    "name": "TEAM DEATHMATCH: NUMBER OF TICKETS",
+    "options": [
+     [
+      "1",
+      1
+     ],
+     [
+      "3",
+      3
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "10",
+      10
+     ],
+     [
+      "15",
+      15
+     ],
+     [
+      "20",
+      20
+     ],
+     [
+      "30",
+      30
+     ],
+     [
+      "60",
+      60
+     ],
+     [
+      "90",
+      90
+     ]
+    ],
+    "field": "+0x29C"
+   },
+   {
+    "row": 19,
+    "name": "TEAM DEATHMATCH: ROUND TIME (MINUTES)",
+    "options": [
+     [
+      "3",
+      3
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "10",
+      10
+     ],
+     [
+      "15",
+      15
+     ],
+     [
+      "20",
+      20
+     ],
+     [
+      "30",
+      30
+     ],
+     [
+      "60",
+      60
+     ],
+     [
+      "90",
+      90
+     ]
+    ],
+    "field": "+0x2A0"
+   },
+   {
+    "row": 20,
+    "name": "TEAM DEATHMATCH: WIN COUNT",
+    "options": [
+     [
+      "1",
+      1
+     ],
+     [
+      "2",
+      2
+     ],
+     [
+      "3",
+      3
+     ],
+     [
+      "4",
+      4
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "6",
+      6
+     ],
+     [
+      "7",
+      7
+     ],
+     [
+      "8",
+      8
+     ],
+     [
+      "9",
+      9
+     ],
+     [
+      "10",
+      10
+     ]
+    ],
+    "field": "+0x2A4"
+   },
+   {
+    "row": 21,
+    "name": "CAPTURE MISSION+: ROUND TIME (MINUTES)",
+    "options": [
+     [
+      "3",
+      3
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "10",
+      10
+     ],
+     [
+      "15",
+      15
+     ],
+     [
+      "20",
+      20
+     ],
+     [
+      "30",
+      30
+     ],
+     [
+      "60",
+      60
+     ],
+     [
+      "90",
+      90
+     ]
+    ],
+    "field": "+0x2B4"
+   },
+   {
+    "row": 22,
+    "name": "CAPTURE MISSION+: CAPTURE KEEP TIME",
+    "options": [
+     [
+      "0",
+      0
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "10",
+      10
+     ],
+     [
+      "15",
+      15
+     ],
+     [
+      "20",
+      20
+     ],
+     [
+      "30",
+      30
+     ],
+     [
+      "40",
+      40
+     ],
+     [
+      "50",
+      50
+     ],
+     [
+      "60",
+      60
+     ],
+     [
+      "90",
+      90
+     ]
+    ],
+    "field": "+0x2BC"
+   },
+   {
+    "row": 23,
+    "name": "TEAM CAPTURE MISSION: NUMBER OF TICKETS",
+    "options": [
+     [
+      "NOT AVAILABLE",
+      0
+     ],
+     [
+      "1",
+      1
+     ],
+     [
+      "3",
+      3
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "10",
+      10
+     ],
+     [
+      "15",
+      15
+     ],
+     [
+      "20",
+      20
+     ],
+     [
+      "30",
+      30
+     ],
+     [
+      "60",
+      60
+     ],
+     [
+      "90",
+      90
+     ]
+    ],
+    "field": "+0x2C4"
+   },
+   {
+    "row": 24,
+    "name": "TEAM CAPTURE MISSION: ROUND TIME (MINUTES)",
+    "options": [
+     [
+      "3",
+      3
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "10",
+      10
+     ],
+     [
+      "15",
+      15
+     ],
+     [
+      "20",
+      20
+     ],
+     [
+      "30",
+      30
+     ],
+     [
+      "60",
+      60
+     ],
+     [
+      "90",
+      90
+     ]
+    ],
+    "field": "+0x2C8"
+   },
+   {
+    "row": 25,
+    "name": "TEAM CAPTURE MISSION: WIN COUNT",
+    "options": [
+     [
+      "1",
+      1
+     ],
+     [
+      "2",
+      2
+     ],
+     [
+      "3",
+      3
+     ],
+     [
+      "4",
+      4
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "6",
+      6
+     ],
+     [
+      "7",
+      7
+     ],
+     [
+      "8",
+      8
+     ],
+     [
+      "9",
+      9
+     ],
+     [
+      "10",
+      10
+     ]
+    ],
+    "field": "+0x2CC"
+   },
+   {
+    "row": 26,
+    "name": "TEAM CAPTURE MISSION: CAPTURE KEEP TIME",
+    "options": [
+     [
+      "0",
+      0
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "10",
+      10
+     ],
+     [
+      "15",
+      15
+     ],
+     [
+      "20",
+      20
+     ],
+     [
+      "30",
+      30
+     ],
+     [
+      "40",
+      40
+     ],
+     [
+      "50",
+      50
+     ],
+     [
+      "60",
+      60
+     ],
+     [
+      "90",
+      90
+     ]
+    ],
+    "field": "+0x2D0"
+   },
+   {
+    "row": 27,
+    "name": "SHOOTING RANGE: ROUND TIME (MINUTES)",
+    "options": [
+     [
+      "3",
+      3
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "10",
+      10
+     ],
+     [
+      "15",
+      15
+     ],
+     [
+      "20",
+      20
+     ],
+     [
+      "30",
+      30
+     ],
+     [
+      "60",
+      60
+     ],
+     [
+      "90",
+      90
+     ]
+    ],
+    "field": "+0x2DC"
+   },
+   {
+    "row": 28,
+    "name": "SHOOTING RANGE: WIN COUNT",
+    "options": [
+     [
+      "1",
+      1
+     ],
+     [
+      "2",
+      2
+     ],
+     [
+      "3",
+      3
+     ],
+     [
+      "4",
+      4
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "6",
+      6
+     ],
+     [
+      "7",
+      7
+     ],
+     [
+      "8",
+      8
+     ],
+     [
+      "9",
+      9
+     ],
+     [
+      "10",
+      10
+     ]
+    ],
+    "field": "+0x2E0"
+   },
+   {
+    "row": 29,
+    "name": "CHAT ROOM: ROUND TIME (MINUTES)",
+    "options": [
+     [
+      "3",
+      3
+     ],
+     [
+      "5",
+      5
+     ],
+     [
+      "10",
+      10
+     ],
+     [
+      "15",
+      15
+     ],
+     [
+      "20",
+      20
+     ],
+     [
+      "30",
+      30
+     ],
+     [
+      "60",
+      60
+     ],
+     [
+      "90",
+      90
+     ]
+    ],
+    "field": "+0x2E4"
+   },
+   {
+    "row": 30,
+    "name": "HANDGUNS",
+    "options": [
+     [
+      "PROHIBITED",
+      1
+     ],
+     [
+      "ALLOWED",
+      0
+     ]
+    ],
+    "field": "+0x25C bit"
+   },
+   {
+    "row": 31,
+    "name": "SUBMACHINE GUNS",
+    "options": [
+     [
+      "PROHIBITED",
+      1
+     ],
+     [
+      "ALLOWED",
+      0
+     ]
+    ],
+    "field": "+0x25C bit"
+   },
+   {
+    "row": 32,
+    "name": "ASSAULT RIFLES",
+    "options": [
+     [
+      "PROHIBITED",
+      1
+     ],
+     [
+      "ALLOWED",
+      0
+     ]
+    ],
+    "field": "+0x25C bit"
+   },
+   {
+    "row": 33,
+    "name": "SHOTGUNS",
+    "options": [
+     [
+      "PROHIBITED",
+      1
+     ],
+     [
+      "ALLOWED",
+      0
+     ]
+    ],
+    "field": "+0x25C bit"
+   },
+   {
+    "row": 34,
+    "name": "SNIPER RIFLES",
+    "options": [
+     [
+      "PROHIBITED",
+      1
+     ],
+     [
+      "ALLOWED",
+      0
+     ]
+    ],
+    "field": "+0x25C bit"
+   },
+   {
+    "row": 35,
+    "name": "HEAVY WEAPONS",
+    "options": [
+     [
+      "PROHIBITED",
+      1
+     ],
+     [
+      "ALLOWED",
+      0
+     ]
+    ],
+    "field": "+0x25C bit"
+   },
+   {
+    "row": 36,
+    "name": "KNIVES",
+    "options": [
+     [
+      "PROHIBITED",
+      1
+     ],
+     [
+      "ALLOWED",
+      0
+     ]
+    ],
+    "field": "+0x25C bit"
+   },
+   {
+    "row": 37,
+    "name": "THROWING WEAPONS",
+    "options": [
+     [
+      "PROHIBITED",
+      1
+     ],
+     [
+      "ALLOWED",
+      0
+     ]
+    ],
+    "field": "+0x25C bit"
+   },
+   {
+    "row": 38,
+    "name": "TRAPS",
+    "options": [
+     [
+      "PROHIBITED",
+      1
+     ],
+     [
+      "ALLOWED",
+      0
+     ]
+    ],
+    "field": "+0x25C bit"
+   },
+   {
+    "row": 39,
+    "name": "EQUIPMENT",
+    "options": [
+     [
+      "PROHIBITED",
+      1
+     ],
+     [
+      "ALLOWED",
+      0
+     ]
+    ],
+    "field": "+0x25C bit"
+   },
+   {
+    "row": 40,
+    "name": "STEALTH",
+    "options": [
+     [
+      "PROHIBITED",
+      1
+     ],
+     [
+      "ALLOWED",
+      0
+     ]
+    ],
+    "field": "+0x25C bit"
+   }
+  ],
+  "next_row": 41,
+  "note": "CREATE GAME > Detailed Settings (MPO+: CUSTOMIZE): rows in screen order (row = DOWN presses from MODE; section headers are not rows), options in the order RIGHT steps through them (they wrap); option value = the value the menu stores (VS RATING: -N is stored as kind 2 / N [RUN], N- as kind 1 [GUESS]); no kill-limit row exists (DEATHMATCH is timed only); fields = settings struct offsets (MEMORY_MAP 4.4)",
+  "tag": "CODE (the menu row descriptors in ntmenu2 data, identical on the three discs of the game); RUN one RIGHT step per row on MPO+ US (14/12)"
+ },
+ "grenades": {
+  "ids": {
+   "grenade": "0x15",
+   "stun": "0x16",
+   "chaff": "0x17",
+   "smoke": "0x18"
+  },
+  "ammo": {
+   "0x15": 15,
+   "0x16": 5,
+   "0x17": 5,
+   "0x18": 5
+  },
+  "select": "hold CIRCLE (wheel), d-pad = equipment slot 0 UP / 1 RIGHT / 2 DOWN / 3 LEFT, release CIRCLE",
+  "throw": "press and release SQUARE; the throw starts at the release, the grenade leaves the hand 13 ticks later; no cooking",
+  "launch_step_third_person": [
+   0,
+   70,
+   308
+  ],
+  "launch_step_fpv_level": [
+   0,
+   46,
+   373
+  ],
+  "launch_note": "per tick, in the facing (third person) or look (first person, R held) direction: angle ~ look pitch + 7..13 deg, 325..376 per tick; origin ~0.75 m ahead of the hips (0.2 m below; first person: eye height); throw grade A, no Quarterback",
+  "speed_factor_perk": {
+   "0x800": 1.2
+  },
+  "speed_factor_grade_4_5": 1.5,
+  "step_per_tick": "pos += step (first tick half); step = 0.99 * step + (0, -25, 0)",
+  "bounce": "horizontal x ~0.28, vertical rebound x ~0.2, rest within ~10 ticks",
+  "fuse_ticks": 55,
+  "flight_record": {
+   "base": "0x08A97B00",
+   "index": "0x089C8880",
+   "stride": "0x40",
+   "pos": "0x0",
+   "step": "0x10",
+   "note": "shared collision scratch record, written while a grenade flies"
+  },
+  "tag": "RUN"
+ },
+ "flash": {
+  "fade_ptr": null,
+  "fade_ptr_stage": {
+   "n02kai": "0x10412C"
+  },
+  "find": "any other stage: in the module's code the only place with the words 27BDFFF0, AFB00000, 3C10xxxx, 8E03yyyy, AFBF0008, 10600027, AFB10004, 00041602; the pointer is at (xxxx << 16) + yyyy (signed)",
+  "colour": "+0x44 +0x48 +0x4C f32 (now; 255 each = white)",
+  "opacity": "+0x50 f32 (now; 128 = the full flash)",
+  "updates_left": "+0x64 i32",
+  "no_lock_timer": "lock.no_lock_timer, 15 per update",
+  "near_m": 10,
+  "far_m": 30,
+  "strength": "1 up to near; then the larger of 0.25 and (distance - 10) / 20 up to far (the camera to the blast); 0 beyond",
+  "facing_updates": 480,
+  "facing_no_lock_updates": 80,
+  "away_updates": 40,
+  "away_no_lock_updates": 7,
+  "box_updates": 10,
+  "facing": "the blast within 45 degrees of the soldier's heading",
+  "tag": "CODE + RUN 22/12 (facing and away, within 10 m)"
+ },
+ "messages": {
+  "presets": {
+   "input": [
+    "START (pause menu; row 0 = SHORT MESSAGES)",
+    "CIRCLE",
+    "UP / DOWN to the category row",
+    "CIRCLE",
+    "UP / DOWN to the phrase row",
+    "CIRCLE sends it to every player"
+   ],
+   "categories": [
+    {
+     "category": "GREETINGS",
+     "row": 0,
+     "rows": 8,
+     "first_code": "0xE"
+    },
+    {
+     "category": "GAME-RELATED",
+     "row": 1,
+     "rows": 8,
+     "first_code": "0x16"
+    },
+    {
+     "category": "CALL OUT",
+     "row": 2,
+     "rows": 8,
+     "first_code": "0x1E"
+    },
+    {
+     "category": "SHORT WORDS",
+     "row": 3,
+     "rows": 8,
+     "first_code": "0x26"
+    },
+    {
+     "category": "APPEAL",
+     "row": 4,
+     "rows": 8,
+     "first_code": "0x2E"
+    },
+    {
+     "category": "ANSWERS",
+     "row": 5,
+     "rows": 8,
+     "first_code": "0x36"
+    },
+    {
+     "category": "RULES",
+     "row": 6,
+     "rows": 36,
+     "first_code": "0x3E"
+    },
+    {
+     "category": "NUMBERS",
+     "row": 7,
+     "rows": 79,
+     "first_code": "0x66"
+    }
+   ],
+   "codes": {
+    "HELLO": "0xE",
+    "NICE TO MEET YOU": "0xF",
+    "GOOD GAME": "0x14",
+    "SEEYA": "0x15",
+    "THANKS": "0x2C",
+    "CONGRATS": "0x2D",
+    "ROGER": "0x36",
+    "YES!": "0x3A",
+    "NO!": "0x3B",
+    "ZERO": "0x66"
+   },
+   "code_rule": "code = row code of the list (category first_code + row, except RULES, whose rows skip codes); the same codes in every language of a disc; the text shown is the receiver's language",
+   "tag": "RUN",
+   "category_header": "0x08980BF8"
+  },
+  "record": {
+   "size": "0xC",
+   "type": "0x0",
+   "sender": "0x1",
+   "target": "0x2",
+   "life": "0x3",
+   "poster": "0x4",
+   "list": "0x6",
+   "code": "0x7",
+   "note": "types: 0x10 preset (list 1), 0xE radio (list 0), system / kill feed (list 2, code = type); the life byte starts at 0x64 and counts down once per update, the slot is freed at 0 (about 10 s in the MPO+ US run)"
+  },
+  "tag": "RUN",
+  "system_actor": {
+   "handle": "0x089CA460",
+   "address": "handle << 4 (u32), valid when *(address + 0x18) == handle",
+   "slots": "0x40",
+   "slot_stride": "0x12F0",
+   "slot_count": 8,
+   "slot_text": "0x10",
+   "new_flag": "0x9810",
+   "tag": "RUN"
+  },
+  "lists": {
+   "0": "radio",
+   "1": "presets",
+   "2": "system and kill feed"
+  },
+  "kill_feed": {
+   "joined": "0x1",
+   "left": "0x2",
+   "killed": "0x3",
+   "killed_headshot": "0x4",
+   "stunned": "0x9",
+   "friendly_fire": "0xA",
+   "surrendered": "0x1B",
+   "note": "list 2; sender = the one who did it (<o>), target = the one it was done to (<d>); codes 1, 3, 4 and 0x34 seen at run time on MPO+ US; a suicide posts no line"
+  },
+  "death_camera": "killed: 3 - 5 s on the own body, then the camera follows the killer until the respawn (14.6 and 19.7 s in FIRST BATTLE); suicide: the own body until the respawn (RUN MPO+ US)",
+  "radio": {
+   "input": [
+    "hold SELECT (command bar)",
+    "d-pad: category UP 1 / RIGHT 2 / DOWN 3 / LEFT 4",
+    "d-pad: phrase UP 0 / RIGHT 1 / DOWN 2 / LEFT 3"
+   ],
+   "record": "type 0xE, list 0, code = 4 x category + phrase (4..19)",
+   "receivers": "same team, team rules only",
+   "tag": "RUN"
+  },
+  "chat": {
+   "handle": "0x089CA508",
+   "address": "handle << 4 (u32), valid when *(address + 0x18) == handle",
+   "open": "0x40",
+   "count": "0xF4C",
+   "max_lines": 4,
+   "sender": "0xF50",
+   "timer": "0xF54",
+   "timer_ticks": "5 x fps",
+   "keyboard": {
+    "page": "0x44",
+    "page_preset": 4,
+    "pages": [
+     2,
+     3
+    ],
+    "opens_on": 2,
+    "text": "0xC98",
+    "length": "0xCF9",
+    "caret": "0xCFA",
+    "column": "0xCFB",
+    "row": "0xCFC",
+    "row_lengths": [
+     "0xCFD",
+     "0xCFE"
+    ],
+    "rows": "0xCFF",
+    "key": "u32 at 0xD00 + column x 8 + row x 4: UTF-8 bytes, first byte lowest, 0x20 = no key"
+   },
+   "text": "0xF5C",
+   "text_stride": "0x60",
+   "send_types": {
+    "all": "0x36",
+    "team": "0x35"
+   },
+   "input": [
+    "hold SELECT (command bar) + CIRCLE: keyboard (rows A-Z, a-z, digits and signs, signs)",
+    "d-pad moves, CIRCLE puts the letter (DOWN x2 from A = the row starting with 0), SQUARE deletes",
+    "TRIANGLE: PRESET page = the 12 custom messages",
+    "SELECT sends to all, START to the team",
+    "the window stays open; CROSS closes it"
+   ],
+   "lines_note": "a scroll-back of the last 4 lines (newest on top), not timed out (kept 2 min in the run)",
+   "custom_messages_gv": "0x1680C",
+   "custom_message_stride": "0x40",
+   "custom_message_count": 12,
+   "tag": "RUN"
+  }
+ },
+ "motions": {
+  "input": [
+   "hold SELECT (command bar)",
+   "press SQUARE: the MOTION list opens and stays open",
+   "UP / DOWN: rows = the available motions in table order",
+   "CIRCLE plays it"
+  ],
+  "available_gv": "0x2AF4",
+  "available_note": "bit i set = motion i is in the list (row = number of set bits below i); the RE fixtures have 0x1F (BOW .. BITTER DEFEAT)",
+  "names": [
+   "BOW",
+   "WAVE",
+   "PROVOKE",
+   "VICTORY",
+   "BITTER DEFEAT",
+   "RIGHT ON!",
+   "GOOD SENSE",
+   "PURE HAPPINESS",
+   "SHRUG",
+   "NO WAY",
+   "HERO1",
+   "HERO2",
+   "HERO3",
+   "HERO4",
+   "HERO5",
+   "HERO?"
+  ],
+  "acts": [
+   "0xC5",
+   "0xC6",
+   "0xC7",
+   "0xC8",
+   "0xC9",
+   "0xCA",
+   "0xCB",
+   "0xCC",
+   "0xCD",
+   "0xCE",
+   "0xD0",
+   "0xD1",
+   "0xD3",
+   "0xD2",
+   "0xD4",
+   "0xCF"
+  ],
+  "acts_note": "work +0x60 while the motion plays (own and remote works); PROVOKE 0xC7 for about 5 s, then 0x1; not held: the animation ends by itself",
+  "requested": "0x089785A0",
+  "table_stage_n02kai": "0xF9B54",
+  "salute": {
+   "input": "hold SELECT, then hold R (both held = salute held)",
+   "acts": {
+    "raise": "0x2D",
+    "hold": "0x2E",
+    "lower": "0x2F"
+   },
+   "note": "0x2D about 0.35 s, 0x2E as long as SELECT + R are held, 0x2F about 0.7 s after R is released, then 0x1; work +0xE70 = 5 meanwhile; works with the host alone too; seen the same on the other player's copy of the work"
+  },
+  "crouch": {
+   "input": "CROSS (toggle)",
+   "transition_act": "0x3",
+   "stance": "work +0x234 - +0x104: about 220 standing, -260 crouched",
+   "note": "a toggle takes about 0.3 s (act 0x3); presses 0.5 s apart registered and the other player saw the flips (at least 4 of 6 caught by 10 Hz reads) ending in the same stance"
+  },
+  "tag": "RUN"
+ },
+ "controls": {
+  "options": {
+   "caption": {
+    "option_id": 1,
+    "values": "On / Off",
+    "default": 0,
+    "gv": "0xC",
+    "type": "u32",
+    "mask": "0x8",
+    "note": "bit set = Off"
+   },
+   "camera_up_down": {
+    "option_id": 4,
+    "values": "Normal / Reverse",
+    "default": 0,
+    "gv": "0xC",
+    "type": "u32",
+    "mask": "0x1000000",
+    "note": "bit set = Reverse (third-person camera pitch)"
+   },
+   "camera_left_right": {
+    "option_id": 5,
+    "values": "Normal / Reverse",
+    "default": 0,
+    "gv": "0xC",
+    "type": "u32",
+    "mask": "0x2000000",
+    "note": "bit set = Reverse (third-person camera yaw)"
+   },
+   "camera_rotation_speed": {
+    "option_id": 6,
+    "values": "1..10",
+    "default": 4,
+    "gv": "0x2470",
+    "type": "s8",
+    "mask": null,
+    "note": "stored 0..9 = menu 1..10"
+   },
+   "fpv_up_down": {
+    "option_id": 8,
+    "values": "Normal / Reverse",
+    "default": 0,
+    "gv": "0xC",
+    "type": "u32",
+    "mask": "0x40",
+    "note": "bit set = Reverse (first-person pitch)"
+   },
+   "fpv_left_right": {
+    "option_id": 9,
+    "values": "Normal / Reverse",
+    "default": 0,
+    "gv": "0xC",
+    "type": "u32",
+    "mask": "0x80",
+    "note": "bit set = Reverse (first-person yaw)"
+   },
+   "fpv_rotation_speed": {
+    "option_id": 10,
+    "values": "1..10",
+    "default": 4,
+    "gv": "0x2471",
+    "type": "s8",
+    "mask": null,
+    "note": "stored 0..9 = menu 1..10"
+   },
+   "fpv_default_direction": {
+    "option_id": 11,
+    "values": "Camera Orientation / Player Orientation",
+    "default": 1,
+    "gv": "0xC",
+    "type": "u32",
+    "mask": "0x40000",
+    "note": "bit set = Camera Orientation (direction taken when first person starts)"
+   },
+   "fpv_invert_direction_and_camera": {
+    "option_id": 12,
+    "values": "On / Off",
+    "default": 0,
+    "gv": "0xC",
+    "type": "u32",
+    "mask": "0x80000",
+    "note": "bit set = Off; read together with the R (first person) action by the stick-heading code (US n02kai s_5951c..s_59c5c): with On and R held it returns another stick channel; the effect in play is not measured"
+   },
+   "crawl": {
+    "option_id": 14,
+    "values": "Hold / Toggle",
+    "default": 1,
+    "gv": "0xC",
+    "type": "u32",
+    "mask": "0x10000",
+    "note": "bit set = Hold Button to Crawl (default Toggle)"
+   },
+   "stalk": {
+    "option_id": 15,
+    "values": "Hold / Toggle",
+    "default": 0,
+    "gv": "0xC",
+    "type": "u32",
+    "mask": "0x20000",
+    "note": "bit set = Toggle Button to Stalk (default Hold)"
+   },
+   "quick_change": {
+    "option_id": 16,
+    "values": "Insert/Eject / Loop",
+    "default": 0,
+    "gv": "0xC",
+    "type": "u32",
+    "mask": "0x400",
+    "note": "bit set = Loop"
+   }
+  },
+  "language": {
+   "gv": "0xA",
+   "type": "s16",
+   "values": "0 English, 1 French, 2 German, 3 Italian, 4 Spanish (menu order EN DE FR ES IT)",
+   "note": "EU only in the OPTIONS menu; also read as the text language"
+  },
+  "button_config": {
+   "gv": "0x54",
+   "type": "u32",
+   "note": "BUTTON CONFIGURATION choice (0..3, CONFIG. A..D [GUESS]); 0 in every save seen"
+  },
+  "action_masks": {
+   "gv": "0x58",
+   "type": "u32[32]",
+   "note": "button bits per game action (action n at GV+0x58+4n: +0x64 L lock-on, +0x68 SQUARE fire, +0x74 R first person); identical in every save seen"
+  },
+  "save": {
+   "plain_offset": "0x44 + GV offset",
+   "second_copy": "+0x188B4",
+   "integrity": "savecodec fix_integrity after an edit"
+  },
+  "fpv_mode": "hold only: first person runs while the R action is held (work+0x724 & GV+0x74); no hold / toggle option exists (the option list has no such row and the first-person entry code is the same on US, EU and JP)",
+  "not_present": "no lock-on mode, auto-aim or stick-type option in MPO+",
+  "apply_fn": "0x08908D14",
+  "defaults_note": "flags word 0 = every option at its default; 0 in all MPO+ saves seen (US, EU x2, JP x2)",
+  "tag": "CODE (option apply / read jump tables, main 0x08970C94 / 0x08970CEC on US); FILE (save values); US"
+ },
+ "items": {
+  "online_loadout_builder": "0x0883AF14",
+  "not_online_fn": "0x08810050",
+  "not_online_item_fn": "0x0881002C",
+  "attributes": "+0x0C",
+  "not_online_bit": "0x00080000",
+  "stride": "0x24",
+  "not_online": [
+   1,
+   2,
+   3,
+   4,
+   5,
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   27,
+   28,
+   29,
+   30,
+   31,
+   32,
+   33,
+   34,
+   35,
+   36,
+   37,
+   38,
+   39,
+   40,
+   41,
+   42,
+   43,
+   44,
+   45,
+   46,
+   47,
+   48,
+   49,
+   50,
+   51,
+   52,
+   53,
+   54,
+   55,
+   56,
+   57,
+   58
+  ],
+  "usable": [
+   6,
+   7,
+   8,
+   9,
+   10,
+   11,
+   20
+  ],
+  "params": "u32[0x08986290] + 0x7F0 + 0x24 x item",
+  "stock_gv": [
+   "0x2254",
+   "0x2188"
+  ],
+  "stock": "s16 per item id",
+  "work": {
+   "item_in_hand": "0xEAD",
+   "consumable_in_hand": "0xEAC",
+   "stealth": "0xBC0 & 0x00200000",
+   "hands_jammed": "0x1074"
+  },
+  "instance_blocked_ticks": "0x28",
+  "tag": "RUN + CODE (RE)"
+ },
+ "restrictions": {
+  "room_word": "room +0x04",
+  "lists": {
+   "weapons": "0x089CA2B8",
+   "weapon_count": "0x089CA2B0",
+   "items": "0x089CA360",
+   "item_count": "0x089CA2B4",
+   "entry": "u32 id"
+  },
+  "classes": {
+   "0x1": {
+    "weapons": [
+     3,
+     4,
+     5,
+     41
+    ],
+    "items": []
+   },
+   "0x2": {
+    "weapons": [
+     6,
+     7,
+     17,
+     37
+    ],
+    "items": []
+   },
+   "0x4": {
+    "weapons": [
+     8,
+     9,
+     10,
+     33,
+     34,
+     35,
+     36
+    ],
+    "items": []
+   },
+   "0x8": {
+    "weapons": [
+     11,
+     12
+    ],
+    "items": []
+   },
+   "0x10": {
+    "weapons": [
+     14,
+     15
+    ],
+    "items": []
+   },
+   "0x20": {
+    "weapons": [
+     13,
+     16,
+     18
+    ],
+    "items": []
+   },
+   "0x40": {
+    "weapons": [
+     1,
+     2,
+     19,
+     32,
+     38,
+     39,
+     40
+    ],
+    "items": []
+   },
+   "0x80": {
+    "weapons": [
+     21,
+     22,
+     23,
+     24,
+     25
+    ],
+    "items": []
+   },
+   "0x100": {
+    "weapons": [
+     26,
+     28,
+     29,
+     31
+    ],
+    "items": []
+   },
+   "0x200": {
+    "weapons": [
+     30
+    ],
+    "items": [
+     6,
+     7,
+     8,
+     9,
+     10,
+     11
+    ]
+   },
+   "0x400": {
+    "weapons": [],
+    "items": [
+     1,
+     2,
+     3,
+     4,
+     5
+    ]
+   },
+   "0x800": {
+    "weapons": [],
+    "items": [
+     20
+    ]
+   }
+  },
+  "always_items": [
+   12,
+   13,
+   14,
+   15,
+   16,
+   17,
+   18,
+   19,
+   27,
+   28,
+   29,
+   30,
+   31,
+   32,
+   33,
+   34,
+   35,
+   36,
+   37,
+   38,
+   39,
+   40,
+   41,
+   42,
+   43,
+   44,
+   45,
+   46,
+   47,
+   48,
+   49,
+   50,
+   51,
+   52,
+   53,
+   54
+  ],
+  "note": "every machine fills the lists itself from the stage script when the stage loads; item 20 goes with 0x200 instead of 0x800 when (status +0x10 & 0x6000) == 0x6000",
+  "effect": "a listed weapon stays loaded in its slot but never comes to hand: empty hands at the spawn, the wheel and the quick change pass over it [CODE + RUN 21/12, a host alone: MPO+ US, EU, JP and MPO EU, three weapon classes]",
+  "tag": "RUN (list without limits) + CODE"
+ },
+ "fulton": {
+  "alive_test": "0x088BC0C8",
+  "dying_test": "0x09035EE8",
+  "held": "work +0x724",
+  "pressed": "work +0x728 (now and not before)",
+  "pressed_mask": "0x400",
+  "held_mask": "0x1",
+  "window": {
+   "work": "0xF9A",
+   "type": "u8",
+   "note": "set by the killing hit to the life before it, kept in 10..255; -1 per update; 0 after the fall or a suicide"
+  },
+  "sky_alive": 30000,
+  "sky_dying": 20000,
+  "sky_from": "work +0x100, straight up",
+  "sky_ignored_face_bits": "0x24000",
+  "death_acts": [
+   "0x44",
+   "0x46",
+   "0x47"
+  ],
+  "lying_death_act": "0x45",
+  "taken_act": "0xA9",
+  "bar_open": {
+   "word": "0x08A98D88",
+   "mask": "0x100"
+  },
+  "note": "alive: SELECT + L held, standing still (action 0x01), crouched still (0x03) or lying still (0x0C), never while moving nor with a weapon that sets flag 0xBA in hand (RPG-7); taken within 3 ticks when standing, 18 when lying; dying: SELECT held and a NEW press of L",
+  "tag": "CODE"
+ },
+ "lock": {
+  "reach": 16000,
+  "reach_at": "0x08979130",
+  "reach_server_ptr": "0x089CA57C",
+  "reach_server_offset": "0x68",
+  "half_angle_side": 45,
+  "half_angle_height": 70,
+  "pick": "nearest in the cone with a clear line",
+  "no_lock_timer": "work +0xFBC (i32 > 0)",
+  "keeps": "line, smoke and target valid; no distance or angle test",
+  "smoke": {
+   "list_ptr": null,
+   "clouds": "8 x 0x20 from list + 0x40",
+   "centre": "+0x0 f32 x3",
+   "radius": "+0x10 f32",
+   "life": "+0x18 i32, 0 or less = free"
+  },
+  "tag": "CODE (picker, line, smoke and keep functions: the same instructions on MPO+ US and MPO US; EU and JP by the same words)"
+ },
+ "stun": {
+  "flag": "0x98",
+  "presses": "work +0xC07 u8 (8 + updates with a press among the last 32: 8..40)",
+  "rate": "work +0xC0C u16",
+  "factor": "work +0xC08 f32 (1.0; 1.5 with the skill Stuntman)",
+  "rate_value": "100 x RECOVERY SPEED (set 22 +4)",
+  "gain": "each update: presses x stamina maximum x trunc(rate x factor) / 1,000,000, 1 at least; awake at the maximum",
+  "press": "an update counts when it has a new press of any button (work +0x728) or a stick pushed 90 degrees or more away from the last counted push",
+  "ticks_without_press": {
+   "1": 1250,
+   "2": 625,
+   "3": 417,
+   "4": 313,
+   "5": 250
+  },
+  "ticks_press_every_2nd": {
+   "1": 427,
+   "2": 219,
+   "3": 149,
+   "4": 115,
+   "5": 94
+  },
+  "tag": "CODE (rate 300 at speed 3 and factor 1.0 read in a game 21/12)"
+ },
+ "stage_handles": {
+  "kerotan": {
+   "n01kai": "0xFECC0",
+   "n02kai": "0x1028F0"
+  },
+  "shooting_range": {
+   "n01kai": "0xFECD8",
+   "n02kai": "0x102908"
+  },
+  "note": "offsets from u32[globals.stage_base]; handle pair (first word << 4)",
+  "tag": "CODE; read live: MPO EU n01 and n02, MPO+ US n02kai shooting_range"
+ },
+ "menus": {
+  "list_actor": {
+   "m0c": "0x78000006",
+   "m14_minus_m04": "0x48",
+   "m04": "0x088F8D4C",
+   "m14": "0x088F8D94",
+   "cursor": "0xA0",
+   "cursor_copy": "0xA8",
+   "scan": [
+    "0x09900000",
+    "0x09C00000"
+   ],
+   "scan_ext": [
+    "0x09C00000",
+    "0x10000000"
+   ],
+   "scan_note": "scan first, then scan_ext when nothing is found: a PPSSPP build with a larger RAM size (plugin memory size) can put the match heap above 0x0A000000; user RAM then ends at 0x10000000",
+   "note": "methods in mgp_main (fixed per disc)"
+  },
+  "pause_rows_host": [
+   "SHORT MESSAGES",
+   "WHITE FLAG",
+   "HOST-ONLY MENU",
+   "SUICIDE",
+   "RULES",
+   "VIEW RULE SETTINGS",
+   "ADD TO FRIEND LIST",
+   "GAME OPTIONS",
+   "END BATTLE"
+  ],
+  "pause_rows_guest": [
+   "SHORT MESSAGES",
+   "WHITE FLAG",
+   "SUICIDE",
+   "RULES",
+   "VIEW RULE SETTINGS",
+   "ADD TO FRIEND LIST",
+   "GAME OPTIONS",
+   "END BATTLE"
+  ],
+  "host_menu_rows": [
+   "SHORT MESSAGES",
+   "RESTART GAME",
+   "SEND EJECTION WARNING",
+   "EJECT PLAYER"
+  ],
+  "host_menu_list_from_pause_actor": "0x370",
+  "eject_list": {
+   "rows": "0x089CA910",
+   "row_stride": "0x18",
+   "header": "0x0897F3E8",
+   "count": "header +0x10",
+   "player_id": "+0x10",
+   "flags": "+0x14 (1 selectable, 0x18 greyed: own row; a row with bit 0x10 is skipped by the bar)",
+   "host_menu_row": 3,
+   "warning_row": 2,
+   "order": "pause player table order (team, then score / kills desc, deaths asc), not id; written once when the list opens, not refreshed while it is open",
+   "screen": "0x089CA6E0",
+   "cursor_path": "handle pair at screen -> P; handle pair P +0x60 -> T (score table); handle pair T +0x338 -> W (list actor, no list open: 0); L = u32[W +0x6C]; row = u32[L +0x10], first visible row +0x14, row in the window +0x18. Handle pair (w0, w1): actor = w0 << 4, valid when actor +0x18 / +0x1C equal w0 / w1",
+   "start_row": "first row without flag 0x10",
+   "moves": "DOWN / UP go to the next row without flag 0x10 and wrap on a fresh press only; L / R move by 6; presses = selectable rows above the target",
+   "state": "T +0x27C u32: 2 table, 3 opening, 4 list open",
+   "kept": "T +0x290 u32 = 1 once a row is chosen, T +0x294 u32 = its player id; YES reads this id",
+   "dialog": "YES / NO, NO preselected, LEFT = YES",
+   "tag": "CODE"
+  },
+  "pause": {
+   "actor": "handle pair P +0x40 / +0x44 (P: eject_list.cursor_path)",
+   "state": "+0x40 u32: 0 closed, 1 / 2 opening, 3 list open",
+   "list": "handle pair +0x228 / +0x22C -> W, L0 = u32[W +0x6C], row u32[L0 +0x10], descriptor u32[L0 +0x38] (row count +0x10, rows pointer +0x14); submenus: elements of 0x58 from u32[W +0x6C], count u32[W +0x68]",
+   "row": "0x18 bytes: +0x10 id, +0x14 flags (0x10 the bar skips it, 0x8 greyed but the bar stops on it)",
+   "ids": {
+    "SHORT MESSAGES": 3,
+    "WHITE FLAG": 1,
+    "HOST-ONLY MENU": 2,
+    "SUICIDE": 4,
+    "RULES": 6,
+    "VIEW RULE SETTINGS": 9,
+    "ADD TO FRIEND LIST": 5,
+    "GAME OPTIONS": 7,
+    "END BATTLE": 8
+   },
+   "end_battle": "always the last row, never greyed: one fresh UP from the first row of a menu just opened",
+   "may_open": [
+    "u32[actor +0x44] & 1",
+    "not u32[actor +0x44] & 2 (END BATTLE answered YES)",
+    "u32[error dialog actor +0x44] == 0",
+    "not u32[status_word] & 0x100",
+    "not (u32[globals.status +0x10] | u32[globals.status +0x14]) & 0x80000"
+   ],
+   "error_dialog": "0x089CAF68",
+   "status_word": "0x08A98D88",
+   "dialog": "handle pair actor +0x230 / +0x234 -> E; its list: handle pair E +0xA8 / +0xAC -> W2, row u32[u32[W2 +0x6C] +0x10]: 0 YES, 1 NO; opens on NO (WHITE FLAG: on YES)",
+   "leaving": "match manager +0xA4 = 6 once END BATTLE is answered YES; the game leaves the network 41 updates later",
+   "tag": "CODE + RUN (states, ids, end_battle, leaving)"
+  },
+  "leave": {
+   "room_actor": "0x089CA450",
+   "reason": "+0x334 u32",
+   "reasons": {
+    "0x1388": "connection to server lost",
+    "0x1389": "host connection lost",
+    "0x138A": "kicked by the host",
+    "0x138B": "kicked for inactivity",
+    "0x138C": "kicked for killing teammates",
+    "0x138D": "aborted by the host",
+    "0x138E": "rules or map not set",
+    "0x138F": "disconnected from the network",
+    "0x1390": "WLAN switch off"
+   },
+   "net_state": "0x089C2350",
+   "net_states": {
+    "0x0": "none",
+    "0x102": "host in a room",
+    "0x202": "member in a room",
+    "0x300": "leaving"
+   },
+   "dialog": {
+    "ptr": "0x089D0980",
+    "state": "+0x40 u32 (1, 2 = up, 0 = none)",
+    "text": "+0xA4 UTF-8",
+    "note": "the PSP message dialog the game opens (OK only: CROSS closes it on PPSSPP, CIRCLE does not); it holds the pad until it is answered; after an ejection: \"You were kicked by the host. / Aborting game.\"",
+    "tag": "CODE + RUN 22/12"
+   },
+   "note": "room_actor is a plain pointer (0 outside a match stage); keep the first non-zero reason, a later check can replace it by 0x1389",
+   "tag": "CODE + RUN (0x138A, 0x300)"
+  },
+  "kick_vote": {
+   "needs": "host setting KICK TYPE = VOTE (set22 byte 5 = 1)",
+   "nominate": "host only: pause HOST-ONLY MENU > EJECT PLAYER > YES; refused while a vote runs or when that player was already voted down; kill-feed line 0x31 (from = nominee)",
+   "vote_against": "any other player: hold SELECT (command bar), press CROSS: message {0x37, voter, nominee} to the host; no vote FOR exists",
+   "rule": "one vote against cancels the ejection (lines 0x32 \"<o> voted not to eject <d>\", 0x33 \"<o>'s ejection was voted down\"); no vote against within 5 s ejects the nominee (message 0x751003, as KICK TYPE IMMEDIATE)",
+   "duration_ticks": "5 x frames per second (main u32 set by SetFrameRate)",
+   "host_record": {
+    "handle": "0x089CA468",
+    "actor": "(u32 handle) << 4, valid when actor +0x18 / +0x1C equal the two handle words",
+    "active": "+0x40 u32 (1 while a vote runs)",
+    "ticks_left": "+0x44 s32",
+    "voted_down_mask": "+0x48 u32 (bit = player id)",
+    "nominee": "+0x4C u32 player id"
+   },
+   "client_nominee": "message actor (globals handle, MEMORY_MAP 15.2) +0x982C s32: id of the last nominee (from line 0x31), -1 before any; never cleared by the end of a vote",
+   "tag": "CODE"
+  },
+  "pause_actor_hint": "0x09A57640",
+  "end_dialog": {
+   "default": "NO",
+   "yes": "LEFT"
+  },
+  "suicide_dialog": {
+   "default": "NO",
+   "yes": "LEFT"
+  },
+  "white_flag_dialog": {
+   "default": "YES"
+  },
+  "team_menu_rows": [
+   "AUTO",
+   "RED TEAM",
+   "BLUE TEAM",
+   "SPECTATOR"
+  ],
+  "team_select": {
+   "actor": "handle pair P +0x50 / +0x54 -> G (P: eject_list.cursor_path; MPO: stage_handles.menu)",
+   "list": "handle pair G +0x48 / +0x4C -> W",
+   "row": "u32[u32[W +0x6C] +0x10]",
+   "ids": {
+    "AUTO": "0xFFFFFFFF",
+    "RED TEAM": "0x0",
+    "BLUE TEAM": "0x1",
+    "SPECTATOR": "0xFE"
+   },
+   "state": "G +0x40 u32: 0 closed, 1 opening, 2 open",
+   "chosen": "G +0x44 u32: the id chosen",
+   "rows": "0x0897F328",
+   "tag": "CODE"
+  },
+  "measured_on": "RUN (host, guest, dialogs)"
+ },
+ "rules": {
+  "ids": {
+   "0": "DEATHMATCH",
+   "1": "TEAM DEATHMATCH",
+   "2": "CAPTURE MISSION+",
+   "3": "TEAM CAPTURE MISSION",
+   "4": "SHOOTING RANGE",
+   "6": "CHAT ROOM"
+  },
+  "team_rules": [
+   1,
+   3,
+   4
+  ],
+  "no_team_rules": [
+   0,
+   2,
+   6
+  ]
+ },
+ "features": {
+  "real_combat": true,
+  "last_soldier_lost": "the player is out (act 0x48 on MPO, spectator); next game: pset team 0xFE; a white flag after the game end returns nothing (MPO run)",
+  "fulton": {
+   "input": "SELECT+L",
+   "host_switch": "set22+1"
+  },
+  "white_flag": {
+   "menu_row": 1,
+   "host_switch": "set22+2"
+  },
+  "member_change": "set22+0 bit 0x2",
+  "fulton_white_flag_counter": "pset counter 37 (fultons << 8 | white flags)",
+  "score_columns": [
+   "NAME",
+   "SCORE",
+   "KL/DE",
+   "FL/WF"
+  ]
+ },
+ "tags": {
+  "globals.stage_name": "RUN",
+  "globals.tick": "RUN",
+  "globals.step": "RUN",
+  "globals.mode": "RUN",
+  "globals.interval": "RUN",
+  "globals.gv": "RUN",
+  "globals.session": "PORT",
+  "globals.my_id": "RUN",
+  "globals.varsets": "PORT",
+  "globals.room": "RUN",
+  "globals.pset": "RUN",
+  "globals.set_after_psets": "FILE",
+  "globals.plus_pset": "FILE",
+  "globals.set22": "RUN",
+  "globals.mm": "RUN",
+  "globals.slot_copy": "PORT",
+  "globals.work_pool": "PORT",
+  "globals.char_list": "RUN",
+  "globals.char_rec": "PORT",
+  "globals.holders": "RUN",
+  "globals.screen": "RUN",
+  "globals.status": "CODE",
+  "globals.online": "CODE",
+  "globals.noise_list": "RUN",
+  "globals.pad_game": "RUN",
+  "globals.pad_logical": "RUN",
+  "globals.rings": "CODE",
+  "globals.stage_bases": "CODE",
+  "globals.stage_base": "CODE",
+  "globals.trap_chain": "RUN",
+  "globals.pickup_manager": "RUN",
+  "globals.tnt_manager": "CODE",
+  "globals.damage_table": "CODE",
+  "globals.no_weapon": "RUN",
+  "work.net_id": "CODE",
+  "work.ctrl": "CODE",
+  "work.act": "RUN",
+  "work.body": "RUN",
+  "work.facing": "RUN",
+  "work.pos": "RUN",
+  "work.motion": "CODE",
+  "work.pad": "RUN",
+  "work.held": "RUN",
+  "work.stick": "RUN",
+  "work.heading": "RUN",
+  "work.stick_mag": "RUN",
+  "work.fpv_yaw": "RUN",
+  "work.lock_dir": "RUN",
+  "work.inventory": "CODE",
+  "work.view": "RUN",
+  "work.fpv_flag": "RUN",
+  "work.aim_a": "RUN",
+  "work.aim_b": "RUN",
+  "work.id": "RUN",
+  "work.id2": "CODE",
+  "work.life": "RUN",
+  "work.life_max": "RUN",
+  "work.stamina": "RUN",
+  "work.stamina_max": "CODE",
+  "work.member": "RUN",
+  "work.head_pt": "RUN",
+  "work.fulton_block": "CODE",
+  "work.holder": "RUN",
+  "work.weapon": "RUN",
+  "work.item": "RUN",
+  "work.name_tag": "CODE",
+  "work.combat_step": "RUN",
+  "work.cqc_step": "RUN",
+  "work.thrown_step": "RUN",
+  "work.record": "RUN",
+  "work.flags_4": "RUN",
+  "consts.act_stand": "RUN",
+  "consts.act_fulton": "RUN",
+  "consts.act_down": "RUN",
+  "member_change": "RUN"
+ },
+ "notes": {
+  "globals.stage_name": "char[16] stage being played (\"ntmenu2\", \"n02kai\", \"n02\" ...)",
+  "globals.tick": "u32 logic tick counter (the project's notes; EU classic read at run time here)",
+  "globals.step": "u32 time units per tick (15 in game); the project's notes",
+  "globals.mode": "u32 2 in game (20 Hz), 1 in menus (30 Hz); the project's notes",
+  "globals.interval": "u32 vblanks per tick; the project's notes",
+  "globals.gv": "u32 pointer to the GV work area (moves at every boot: read the pointer)",
+  "globals.session": "network session block; +0x98: 10 entries x 0x150 {u8 id (0xFF free), u16 in use}",
+  "globals.my_id": "u8 the local player id (= session + 0x88)",
+  "globals.varsets": "variable set descriptor table",
+  "globals.room": "room set (set 0) data, 0x98 bytes",
+  "globals.pset": "player set of id 0 (set 1); id p at + p * pset_stride",
+  "globals.set_after_psets": "MPO+ set 11 / MPO set 17 (46 fields), meaning not read",
+  "globals.plus_pset": "MPO+ PLUS player set of id 0 (0x68 bytes each, online mode 150 only)",
+  "globals.set22": "MPO+ set 22 data (= room + 0x1830): +1 fulton allowed, +2 white flag allowed, +3 member restriction, +4 recovery speed, +5 kick type, +0 bits 0x1 damage revision / 0x2 member change, +0xA chat room seconds. None on MPO: no such rows",
+  "globals.mm": "u32 pointer to the match manager (null outside a match); MPO: set by the map stage module",
+  "globals.slot_copy": "MPO+: u32[10] work pointer by slot (second copy); MPO: one word written with the local work",
+  "globals.work_pool": "MPO+: u32[7] the shuffled player work buffers (anti-cheat pool); MPO has no pool",
+  "globals.char_list": "u32[16] player work by slot; slot 0 = the local player",
+  "globals.char_rec": "16 x 0x70 control records by slot",
+  "globals.holders": "weapon holders: 9 x 0x110 (MPO: 9 x 0x130); holder +0x40 -> 4 instances x 0x2C",
+  "globals.screen": "DG screen object: camera matrix 16 f32 at +0 (row 2 points backwards); the project's notes",
+  "globals.status": "status block: +0x10 / +0x14 flags (bits 27..29 = input path skipped), +0x6C stage strcode",
+  "globals.online": "online context: +0xAC u32 mode (150 = PLUS)",
+  "globals.noise_list": "u32 pointer to this tick's noise events (12 x 0x20: level, flags 0 = empty / 0x8 own / 0x10 not for the radar, owner, +0x10 place f32 x3); two buffers, swapped every tick",
+  "globals.pad_game": "pad after the button configuration (0x24 x 2); +0 held; the project's notes",
+  "globals.pad_logical": "logical pad (0x24 x 2)",
+  "globals.rings": "GV actor rings: 17 x 0x90, 0..16 (node +0 next, +4 update function)",
+  "globals.stage_bases": "MPO+: u32 stage text base, data base, text base (written by the stage module_start). MPO: not looked for",
+  "globals.stage_base": "u32: base address of the loaded stage module (stage+0xNNNN = this + 0xNNNN). MPO+: word 0 of stage_bases; MPO: stored by the stage starter M_1e1c (main 0x08805E1C) from the load record; MPO EU read 0x08CA5F00 with ntmenu2 (and n02 at the same base in a match)",
+  "globals.trap_chain": "u32 head of the chain of managers of placed traps and pick-ups (MEMORY_MAP 22.3, RE)",
+  "globals.pickup_manager": "MPO+: u32 manager of the weapons on the ground (RE)",
+  "globals.magazine_manager": "MPO: u32 (RE)",
+  "globals.gako_manager": "MPO: u32 (RE)",
+  "globals.claymore_manager": "MPO: u32 (RE)",
+  "globals.tnt_manager": "u32 (RE)",
+  "globals.damage_table": "MPO+: built-in damage table {i32 id, u32 a, u32 b} x 12 bytes (RE; WEAPONS.md)",
+  "globals.no_weapon": "static \"no weapon\" instance (id 0, attribute 0x8000) work weapon pointer shows with nothing in hand",
+  "work.net_id": "u32; network object id",
+  "work.ctrl": "ptr; character control block; its +0x28 = HUD / motion index",
+  "work.act": "u16; action state: 0x29 standing, 0x44 dead, 50/59/62 down, 0xA8/0xA9 fulton; 0xFFFF before spawn",
+  "work.body": "f32[3]; body point: feet + 800 standing / crouched, feet + 300 crawling / prone",
+  "work.facing": "f32[3]; world matrix row 2: (sin yaw, ?, cos yaw); look direction in first person",
+  "work.pos": "f32[3]; world matrix row 3: hips (feet + 1025..1039 standing); follows the eye in first person",
+  "work.motion": "ptr; motion / body object",
+  "work.pad": "ptr; pad pointer",
+  "work.held": "u32; held action bits: 0x400 L (lock-on), 0x800 R (first person)",
+  "work.stick": "s8[2]; stick x / y as the game read it",
+  "work.heading": "u16; stick heading",
+  "work.stick_mag": "f32; stick magnitude",
+  "work.fpv_yaw": "s16; first-person yaw propagated to the body",
+  "work.lock_dir": "f32[3]; lock block: unit direction to the locked target (valid while aim word B & 0x8000)",
+  "work.inventory": "ptr; equipment / inventory block",
+  "work.view": "u32; view state: bit 0x80 = first person (3 third person, 0x83 with R held; crouched 5 / 0x85)",
+  "work.fpv_flag": "u32; 0x04000000 while in first person",
+  "work.aim_a": "u32; 0x00800000 while L or R is held; |= 0x500 with a target locked by L, |= 0x100 in first person with a weapon in hand",
+  "work.aim_b": "u32; L: 0x8000 locked on a player, 0x4000 no target; R: 0x4000, 0xC000 with a weapon in hand (nobody needed); 0 otherwise",
+  "work.id": "u8; player id (0xFF before init); indexes the player sets",
+  "work.id2": "u8; per-player byte read with the id",
+  "work.life": "s16; life (HP)",
+  "work.life_max": "s16; life maximum",
+  "work.stamina": "u32; stamina (0 = stamina KO)",
+  "work.stamina_max": "u32; stamina maximum",
+  "work.member": "u8; squad index of the soldier in play (GV squad list entry)",
+  "work.head_pt": "f32[3]; head point (feet + 1,300 standing; local player only). MPO: none: the twin field (US +0xEF0, EU +0xF00) keeps the head of the spawn and does not follow the soldier [RUN US]",
+  "work.fulton_block": "s32; read by the fulton handler (> 0 refuses)",
+  "work.holder": "u32; weapon holder index of this player (online: his player id)",
+  "work.weapon": "ptr; weapon instance in hand (flags 0x2; 0x6 when selected)",
+  "work.item": "ptr; item instance in hand (flags 0x1)",
+  "work.name_tag": "u32[2]; name-tag HUD actor handle (remote players)",
+  "work.combat_step": "u8; 1 held low, 3 raised, 5 firing, 6 loading, 7 the way of the gun is blocked (MEMORY_MAP 16.10)",
+  "work.cqc_step": "u8; step of the CQC grab (MEMORY_MAP 22.2)",
+  "work.thrown_step": "u8; step of the man being thrown (MEMORY_MAP 22.2)",
+  "work.record": "ptr; the soldier's record: +0x3C u32 perks, +0x40 + class u8 grade (class 6 knife, 7 thrown)",
+  "work.flags_4": "u32; status ids 0x80..0x9F: 0x00200000 = stealth camouflage on (id 0x95)",
+  "room.phase": "u8; 0 rule card, 1 round start, 2 playing, 4 round over, 5 join / restart",
+  "room.weapon_bits": "u32; weapon / item limit bits (host settings +0x25C)",
+  "room.rotation": "{u8 map, u8 rule}[16]; rotation records",
+  "room.max_players": "u32; max number of players",
+  "room.flags": "u32; 0x10000 REAL COMBAT, 0x1 friendly fire, 0x4 auto-balance, 0x40 unique character ...",
+  "room.entry": "u8; current rotation entry",
+  "room.secs_left": "u32; seconds left in the round",
+  "room.teams": "{u8,u8,u16}[2]; team records (0 red, 1 blue)",
+  "room.round_time": "u32[5]; per-rule round time in seconds",
+  "room.tickets": "u8; TDM tickets",
+  "pset.team": "u8; 0 red, 1 blue, 0xFE out of the battle, 0xFF none",
+  "pset.name": "char[16]; player name",
+  "pset.counters": "u16[40]; round counters: 0 kills, 1 deaths, 5 score, 6 suicides, 19 headshot kills, 20 headshot deaths, 32 rank, 37 (MPO+) fultons << 8 | white flags",
+  "pset.totals": "u16[40]; match totals",
+  "pset.soldier_type": "u32; soldier in play: type",
+  "pset.soldier_name": "char[16]; soldier in play: name",
+  "pset.soldier_life": "u32[2]; soldier in play: life, life max",
+  "pset.soldier_stamina": "u32[2]; soldier in play: stamina, stamina max",
+  "pset.soldier_grades": "u8[11]; soldier in play: grades",
+  "pset.soldier_equip": "u16[4]; soldier in play: equipment ids",
+  "pset.slots": "20 bytes x 4; the four equipment slots: +0 flags, +8 id|attr, +0xC reserve, +0xE magazine",
+  "mm.a4": "u32; 1 once the round start delay is over",
+  "mm.state_time": "s32; time in the current state (+ step per tick)",
+  "mm.rule": "u8; rule id: 0 DM, 1 TDM, 2 CM (CM+ on MPO+), 3 TCM, 4 SR, 5 unused, 6 CHAT ROOM",
+  "mm.phase": "u32; match phase; the round timer runs while 2 <= phase < 4",
+  "mm.timer_ptr": "ptr; -> u32 round timer in 1/300 s, counting down",
+  "mm.leave_reason": "u32; why this game leaves the match: 0 none, 0x138A kicked by the host ... (menus.leave.reasons); keep the first non-zero value [CODE: the kick packet handler of each disc writes 0x138A here; RUN MPO+ US 21/12: read in the kicked game]",
+  "consts.act_stand": "standing idle: 0x1 on every disc measured (MPO+ US / EU, MPO EU); the 0x29 of the project's notes is another state",
+  "consts.act_down": "lying, able to get up, getting up after a knock-down; MPO: the same numbers in the same functions (27 of 27 compared, US)"
+ }
+}

@@ -1,0 +1,76 @@
+#!/bin/bash
+# mpohostctl: MPO Host's server commands by hand (as root, or over ssh: ssh root@server mpohostctl hosts).
+# -h N picks host N (1 by default). Everything goes through mpohost-agent (the project's notes); answers are masked.
+#   mpohostctl hosts                     the hosts: game, UDP port, state, room, players, dolls
+#   mpohostctl [-h N] status             the host's room, players, dolls and CPU
+#   mpohostctl [-h N] start|stop|restart the host bot (restart: a new room with the saved settings)
+#   mpohostctl [-h N] settings           the game file (the room's settings)
+#   mpohostctl [-h N] edit               edit it, then restart to make the room with it
+#   mpohostctl [-h N] dolls              the dolls: names, levels, units, what each one does
+#   mpohostctl [-h N] dolls N            N dolls in the room's seats (0 to 6)
+#   mpohostctl [-h N] rename S NAME      doll in slot S renamed (it leaves and comes back under the new name)
+#   mpohostctl [-h N] level S 1-10|auto  doll in slot S's level
+#   mpohostctl [-h N] log                follow the host's daily log
+#   mpohostctl [-h N] report             today's Game Report (JSON lines)
+#   mpohostctl manager                   follow the doll manager's daily log
+#   mpohostctl saves                     the owner's saves (each disc's template: the host's save, the dolls' source)
+#   mpohostctl save DISC FOLDER          a save the game made on DISC (its <DISC>NNN folder, or a memory stick holding
+#                                        it) becomes that disc's template; the dolls' saves are made again from it
+#   mpohostctl [-h N] kick NAME [now]    eject a real player (MPO+ hosts, not MPO yet); the host bot goes to cover first, or now
+#   mpohostctl [-h N] join S             the doll in slot S, ejected from the room, comes back
+#   mpohostctl bundle [DAYS]             a problem report to send: ./mpohost_report_<time>.tar.gz with the settings and the
+#                                        last DAYS days' logs (2; at most 7), accounts, passwords and players' names masked
+set -u
+H=1
+if [ "${1:-}" = -h ]; then H=${2:-}; shift 2; fi
+case "$H" in [1-4]) ;; *) echo "mpohostctl: -h 1 to 4"; exit 2 ;; esac
+A="mpohost-agent --host $H"
+LOGS=/var/log/mpohost
+pretty() { python3 -c 'import json, sys; print(json.dumps(json.load(sys.stdin), indent=1))'; }
+case "${1:-}" in
+    hosts) mpohost-agent hosts | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+if not d.get("ok"):
+    print(d.get("text")); sys.exit(1)
+for h in d["hosts"]:
+    print("host %d %-4s %-9s UDP %d  %-8s %-16s %d player(s), %d doll(s)%s" % (h["id"], h["game"], h["disc"], h["port"],
+          h["state"], h["name"], h["players"], h["dolls"], ", ranked" if h["ranked"] else "") + ("  " + h["reason"] if h.get("reason") else ""))' ;;
+    status) $A status | pretty ;;
+    start|stop|restart) $A "host-$1" | pretty ;;
+    settings) cat "/etc/mpohost/bot$H.game" ;;
+    edit) "${EDITOR:-nano}" "/etc/mpohost/bot$H.game"
+          read -r -p "Restart host $H now, so that its room is made with these settings? [y/N] " a
+          case "$a" in y|Y) $A host-restart >/dev/null && echo "restarting" ;; esac ;;
+    saves) mpohost-agent saves | pretty ;;
+    save) [ -n "${3:-}" ] || { echo "usage: mpohostctl save DISC FOLDER"; exit 2; }
+          python3 -c 'import json, os, sys; print(json.dumps({"disc": sys.argv[1], "path": os.path.abspath(sys.argv[2])}))' "$2" "$3" \
+              | mpohost-agent save-add | pretty ;;
+    dolls) if [ -n "${2:-}" ]; then printf '{"count": %d}' "$2" | $A dolls-set | pretty; else $A dolls-get | pretty; fi ;;
+    rename) [ -n "${3:-}" ] || { echo "usage: mpohostctl [-h N] rename SLOT NAME"; exit 2; }
+            python3 -c 'import json, sys; print(json.dumps({"slot": int(sys.argv[1]), "name": sys.argv[2]}))' "$2" "$3" | $A doll-set | pretty ;;
+    level) [ -n "${3:-}" ] || { echo "usage: mpohostctl [-h N] level SLOT 1-10|auto"; exit 2; }
+           if [ "$3" = auto ]; then printf '{"slot": %d, "auto": true}' "$2"; else printf '{"slot": %d, "level": %d, "auto": false}' "$2" "$3"; fi | $A doll-set | pretty ;;
+    kick) [ -n "${2:-}" ] || { echo "usage: mpohostctl [-h N] kick NAME [now]"; exit 2; }
+          python3 -c 'import json, sys; print(json.dumps({"name": sys.argv[1], "now": sys.argv[2:] == ["now"]}))' "$2" ${3:+"$3"} | $A kick | pretty ;;
+    join) [ -n "${2:-}" ] || { echo "usage: mpohostctl [-h N] join SLOT"; exit 2; }
+          printf '{"slot": %d, "order": "join"}' "$2" | $A doll-order | pretty ;;
+    bundle) printf '{"days": %d}' "${2:-2}" | mpohost-agent support-bundle | python3 -c '
+import base64, json, os, sys
+d = json.load(sys.stdin)
+if not d.get("ok"):
+    print(d.get("text")); sys.exit(1)
+fd = os.open(d["name"], os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+with os.fdopen(fd, "wb") as f:
+    f.write(base64.b64decode(d["data"]))
+print("%s (%d KB, %d files)" % (os.path.abspath(d["name"]), d["size"] // 1024, len(d["files"])))
+if d.get("left_out"):
+    print("kept back, something private could not be hidden in them: " + ", ".join(d["left_out"]))' ;;
+    log) tail -n 50 -F "$LOGS/bot$H/$(date -u +%F).log" ;;
+    manager) tail -n 50 -F "$LOGS/manager/$(date -u +%F).log" ;;
+    report) $A events | python3 -c '
+import json, sys
+for e in json.load(sys.stdin).get("events", []):
+    print(json.dumps(e, separators=(",", ":")))' ;;
+    *) sed -n '2,22p' "$0"; exit 2 ;;
+esac

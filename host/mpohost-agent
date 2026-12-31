@@ -1,0 +1,1759 @@
+#!/usr/bin/env python3
+"""mpohost-agent: the server's control interface. MPO Host (the desktop program) calls it over SSH; mpohostctl and a
+shell call it the same way. The contract (names, arguments, answers, errors) is the project's notes
+
+  mpohost-agent [--host N] <command> [< request.json]
+
+One JSON object on one line on stdout: {"ok": true, ...} (exit 0) or {"ok": false, "code", "args", "error", "text"}
+(exit 1). Commands that write take the writers' lock (/etc/mpohost/.agent.lock). Runs as root. Python 3 standard
+library only.
+
+  version | sysinfo | install-check | hosts | status
+  host-add {game, disc, account, password, port, settings} | host-remove | host-start | host-stop | host-restart
+  account-get | account-set {account, password}
+  settings-get | settings-set {settings, base, force, restart} | settings-table {game}
+  dolls-get | dolls-set {...} | doll-set {slot, ...} | doll-add {...} | doll-remove {slot} | doll-order {slot, order}
+  unit-get {slot} | unit-catalog {disc} | profile-check {profile, slot}
+  network-get | network-set {custom, gate, gate_port, stun, stun_port, web, web_port, restart}
+  kick {name, now} | host-order {order: restart-game | warn <name>} | lists | list-add {list, name} | list-remove {list, name} | white-only {on} | lists-auto {on}
+  schedule-get | schedule-set {value} | scheduled-restart
+  log {lines} | logs | logs-get {source, day, from, lines, level, find} | events {since, limit} | reports | report {name}
+  support-bundle {days}   (a masked problem report: .tar.gz in base64)
+  redact            (text on stdin -> the same text masked on stdout)
+"""
+import glob
+import base64
+import errno
+import json
+import os
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from mpohostlib import capacity as CAP  # noqa: E402
+from mpohostlib import config as C  # noqa: E402
+from mpohostlib import disk as DK  # noqa: E402
+from mpohostlib import dolls as D  # noqa: E402
+from mpohostlib import firewall as FW  # noqa: E402
+from mpohostlib import gamefile as G  # noqa: E402
+from mpohostlib import logs as L  # noqa: E402
+from mpohostlib import own  # noqa: E402
+from mpohostlib import mask as M  # noqa: E402
+from mpohostlib import paths as P  # noqa: E402
+from mpohostlib import serverops as SO  # noqa: E402
+from mpohostlib import stages as S  # noqa: E402
+from mpohostlib import svc  # noqa: E402
+from mpohostlib import table as T  # noqa: E402
+from mpohostlib import units as UN  # noqa: E402
+from mpohostlib.util import (Fail, Lock, json_lines_since, now_ms, read_env, read_json, read_text, set_env_keys,  # noqa: E402
+                             tail_text, write_atomic, write_json, day_utc)
+
+AGENT_VERSION = "build 1.00"
+HOST = 1
+REQ = {}
+WRITES = {"host-add", "host-remove", "host-start", "host-stop", "host-restart", "account-set", "settings-set",
+          "dolls-set", "doll-set", "doll-add", "doll-remove", "doll-order", "network-set", "kick", "host-order", "list-add",
+          "list-remove", "white-only", "lists-auto", "schedule-set", "scheduled-restart", "save-add", "saves-refresh", "members-max",
+          "maps-add", "maps-source", "server-set", "server-reboot", "uninstall", "mgo1-start", "mgo1-stop"}
+# the commands that take a request on stdin (the project's notes: {in}), and those that take none
+INPUT = {"host-add", "account-set", "settings-set", "dolls-set", "doll-set", "doll-remove", "doll-order", "unit-get",
+         "profile-check", "network-set", "kick", "host-order", "list-add", "list-remove", "white-only", "lists-auto", "schedule-set", "logs-get", "report", "save-add",
+         "members-max", "maps-add", "maps-source", "server-set", "server-reboot", "uninstall"}
+NO_INPUT = {"version", "sysinfo", "install-check", "hosts", "status", "host-remove", "host-start", "host-stop", "host-restart",
+            "account-get", "settings-get", "dolls-get", "network-get", "lists", "schedule-get", "scheduled-restart",
+            "logs", "reports", "saves", "saves-refresh", "maps", "maps-fetch",
+            "server-get", "server-reboot-now", "mgo1", "mgo1-start", "mgo1-stop"}
+ACCOUNT_RE = re.compile(r"^[A-Z0-9]{1,16}$")
+PASSWORD_RE = re.compile(r"^[A-Za-z0-9]{1,16}$")
+PLAYER_RE = re.compile(r"^[\x20-\x7e]{1,16}$")
+
+
+def out(obj):
+    sys.stdout.write(json.dumps(obj, separators=(",", ":")) + "\n")
+    sys.stdout.flush()
+
+
+def need_host(h=None):
+    h = HOST if h is None else h
+    if h not in C.hosts():
+        raise Fail("no host %d on this server" % h, "no_host", h)
+    return h
+
+
+def note_admin(h, what, **kw):
+    """The owner's actions in the Game Report (never the account or a password)."""
+    path = os.path.join(P.bot_events(h), day_utc() + ".jsonl")
+    try:
+        own.append(path, json.dumps(dict({"t": now_ms(), "type": what}, **kw), separators=(",", ":")) + "\n")
+    except OSError:
+        pass
+
+
+def version_file(name="VERSION"):
+    """VERSION: with the hash of the host program here; PACKAGE: of the package that was installed ("" before 21/12)."""
+    t = read_text(os.path.join(P.HOME, name), "") or ""
+    return re.sub(r"[^A-Za-z0-9 ._-]", "", t.strip().splitlines()[0] if t.strip() else "")
+
+
+def program(srv=None):
+    s = srv or C.server()
+    p = s.get("PROGRAM") or os.path.join(P.HOME, "bin", "mpo-host")
+    return p, ("mpo-host" if os.path.basename(p) == "mpo-host" else "mpo-test")
+
+
+# ---- the server ------------------------------------------------------------------------------------------------------
+
+def mem():
+    m = {}
+    for line in (read_text("/proc/meminfo", "") or "").splitlines():
+        k, _, v = line.partition(":")
+        try:
+            m[k] = int(v.split()[0]) // 1024
+        except (ValueError, IndexError):
+            pass
+    return m.get("MemTotal", 0), m.get("MemAvailable", 0)
+
+
+def cpu_times():
+    f = (read_text("/proc/stat", "") or "").splitlines()
+    if not f:
+        return 0, 0
+    v = [int(x) for x in f[0].split()[1:]]
+    idle = v[3] + (v[4] if len(v) > 4 else 0)
+    return sum(v), idle
+
+
+SYS_CACHE = {}
+
+
+def sysinfo(sample=0.5):
+    cache_path = os.path.join(P.STATE, ".cpu_cache_sys.json")
+    prev = SYS_CACHE or read_json(cache_path, {}) or {}
+    if prev.get("t") and 0.3 <= time.time() - prev["t"] <= 30:
+        t0, i0 = prev["total"], prev["idle"]
+    else:
+        t0, i0 = cpu_times()
+        if sample:
+            time.sleep(sample)
+    t1, i1 = cpu_times()
+    SYS_CACHE.update(t=time.time(), total=t1, idle=i1)
+    try:
+        write_json(cache_path, SYS_CACHE, 0o644)
+    except OSError:
+        pass
+    cpu = round(100.0 * (1 - (i1 - i0) / max(1, t1 - t0)), 1) if t1 > t0 else -1
+    total, avail = mem()
+    osname = ""
+    for line in (read_text("/etc/os-release", "") or "").splitlines():
+        if line.startswith("PRETTY_NAME="):
+            osname = line.split("=", 1)[1].strip('"')
+    try:
+        du = shutil.disk_usage(P.STATE if os.path.isdir(P.STATE) else "/")
+        free = round(du.free / 2 ** 30, 1)
+    except OSError:
+        free = 0
+    up = read_text("/proc/uptime", "0") or "0"
+    srv = C.server()
+    cores = os.cpu_count() or 1
+    return {"os": osname, "arch": platform.machine(), "cores": cores, "mem_total_mb": total, "mem_avail_mb": avail,
+            "disk_free_gb": free, "disk": DK.disk(srv), "uptime_s": int(float(up.split()[0])), "boot_id": SO.boot_id(), "load": list(os.getloadavg()), "cpu": cpu,
+            "firewall": FW.kind(),
+            "budget": CAP.budget(srv, members_now(), cores, total)}
+
+
+def members_now():
+    """The hosts and dolls running now, all hosts'."""
+    return int(((read_json(os.path.join(P.STATE, "manager.json"), {}) or {}).get("budget") or {}).get("members", 0))
+
+
+def real_players():
+    """The real players in the rooms of all hosts that run."""
+    n = 0
+    for h in C.hosts():
+        px = C.proxy_status(h)
+        if px.get("created") and svc.is_active(svc.host_unit(h)):
+            n += len(px.get("real_players") or [])
+    return n
+
+
+def not_with_players():
+    n = real_players()
+    if n and REQ.get("force") is not True:
+        raise Fail("%d real players are in your rooms" % n, "players", n)
+    return n
+
+
+def cmd_server_reboot():
+    """The answer first, then (a process of its own) the rooms ended and the server restarted; what was running starts again with it."""
+    n, up = not_with_players(), [h for h in C.hosts() if svc.is_active(svc.host_unit(h))]
+    for h in up:
+        note_admin(h, "reboot")
+    subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "server-reboot-now"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, start_new_session=True, cwd="/")
+    return {"ok": True, "players": n, "rooms": len(up), "boot_id": SO.boot_id()}
+
+
+def cmd_server_reboot_now():
+    time.sleep(1)
+    SO.reboot(C.hosts())
+    return {"ok": True}
+
+
+def cmd_uninstall():
+    """MPO Host taken off this server. `keep` must be there (an empty list keeps nothing), so that a request gone wrong deletes nothing."""
+    keep = REQ.get("keep")
+    if not isinstance(keep, list) or any(k not in SO.KEEP for k in keep):
+        raise Fail("keep: a list of " + ", ".join(SO.KEEP), "usage", "keep")
+    not_with_players()
+    return dict({"ok": True}, **SO.uninstall(keep))
+
+
+def cmd_server_get():
+    s = C.server()
+    return {"ok": True, "host_only": str(s.get("HOST_ONLY", "1")) == "1", "doll_wait": str(s.get("DOLL_WAIT_IN_ROOM", "1")) == "1", "hold_slow": C.hold_slow(s)}
+
+
+SERVER_KEYS = {"host_only": "HOST_ONLY", "doll_wait": "DOLL_WAIT_IN_ROOM", "hold_slow": "HOLD_SLOW_PLAYERS"}
+
+
+def cmd_server_set():
+    """The switches of server.env that the program shows, every host's; from each host's next start on (doll_wait at once)."""
+    vals = {}
+    for k, v in REQ.items():
+        if k == "host":
+            continue
+        if k not in SERVER_KEYS or not isinstance(v, bool):
+            raise Fail("server-set: " + ", ".join(sorted(SERVER_KEYS)) + ", each true or false", "usage", k)
+        vals[SERVER_KEYS[k]] = "1" if v else "0"
+    if vals:
+        set_env_keys(P.server_env(), vals, 0o644)
+    return cmd_server_get()
+
+
+def cmd_members_max():
+    """The owner's own limit of members: a number (a host counts as one, each doll as one), or "auto" for the server's."""
+    v = REQ.get("value")
+    b = CAP.budget(C.server(), members_now())
+    if v in (None, "", "auto", 0):
+        new = ""
+    elif isinstance(v, bool) or not isinstance(v, int) or v < 2:
+        raise Fail("a whole number of members, 2 or more, or auto", "usage", v)
+    elif v > b["mem_max"]:
+        raise Fail("the server's memory holds %d members" % b["mem_max"], "members_mem", b["mem_max"])
+    else:
+        new = str(v)
+    set_env_keys(P.server_env(), {"MEMBERS_MAX": new}, 0o644)
+    b = CAP.budget(C.server(), members_now())
+    return {"ok": True, "budget": b, "warnings": ["@w_members_over|%d|%d|%d" % (b["owner"], b["plan"], b["cores"])] if b["owner"] > b["plan"] else []}
+
+
+def discs(srv=None):
+    s = srv or C.server()
+    outl = []
+    for f in sorted(glob.glob(os.path.join(s["DISC_DIR"], "*.iso"))):
+        did = os.path.basename(f)[:-4].upper()
+        g, r = T.DISCS.get(did, ("?", "?"))
+        try:
+            size = os.path.getsize(f)
+        except OSError:
+            size = 0
+        outl.append({"id": did, "game": g, "region": r, "path": f, "size": size})
+    return outl
+
+
+def cmd_version():
+    p, kind = program()
+    return {"ok": True, "agent": AGENT_VERSION, "version": version_file(), "package": version_file("PACKAGE"), "program": kind, "kick_ok": any(C.kick_ok(h) for h in C.hosts()),
+            "kick_discs": sorted(C.KICK_DISCS), "hosts": C.hosts(),
+            "max_hosts": P.MAX_HOSTS, "games": list(T.GAMES),
+            "features": {"unit": UN.can_make(), "doll_level": True, "rename_live": True, "ranked": True}}
+
+
+def cmd_install_check():
+    p, kind = program()
+    sha = ""
+    if os.path.isfile(p):
+        import hashlib
+        h = hashlib.sha256()
+        with open(p, "rb") as f:
+            for b in iter(lambda: f.read(1 << 20), b""):
+                h.update(b)
+        sha = h.hexdigest()[:12]
+    return {"ok": True, "installed": os.path.isfile(os.path.join(P.HOME, "mpohost.sh")), "version": version_file(),
+            "program": kind, "program_path": p, "program_sha256": sha, "discs": discs(),
+            "saves": [{"disc": d} for d in sorted(T.DISCS) if UN.template_info(d)],
+            "python": platform.python_version(), "systemd": shutil.which("systemctl") is not None}
+
+
+# ---- hosts -----------------------------------------------------------------------------------------------------------
+
+def host_state(h, active=None, px=None):
+    """(state, reason) of a host."""
+    active = svc.is_active(svc.host_unit(h)) if active is None else active
+    if active:
+        px = C.proxy_status(h) if px is None else px
+        if px.get("created"):
+            return "online", ""
+        if px.get("login_refused"):
+            return "starting", "@st_login|%s" % re.sub(r"[^0-9A-Za-z]", "", str(px["login_refused"]))[:16]
+        if px.get("upstream_down"):
+            return "starting", "@st_no_lobby"             # SaveMGO does not answer: the game goes on trying
+        doing = (read_json(os.path.join(P.bot_run(h), "doing.json"), {}) or {}).get("say")
+        if doing:
+            return "starting", doing                      # SaveMGO's maps are loading, before the game starts
+        pc = read_json(os.path.join(P.bot_state(h), "port.json"), {}) or {}
+        return "starting", "@st_port_unknown|%s" % pc.get("port") if pc.get("verdict") == "unknown" else ""
+    e = read_env(P.bot_env(h))
+    if not e.get("HOST_ACCOUNT_ID") or not e.get("HOST_ACCOUNT_PASSWORD"):
+        return "offline", "@st_no_account"
+    st = svc.state(svc.host_unit(h))
+    end = read_json(os.path.join(P.bot_state(h), "last_end.json"), {}) or {}      # its last end (mpohost-run)
+    code, why = end.get("code"), end.get("reason") or ""
+    if st == "activating":
+        if why:
+            # it tries again by itself; no room can come from it while its port is shut
+            return "offline" if why.startswith("@st_port") else "starting", why
+        t = read_text(os.path.join(P.bot_state(h), ".next_start"), "") or ""
+        if t.strip().isdigit():
+            return "starting", "@st_waiting|%d" % max(0, int(t) - int(time.time()))
+        return "starting", ""
+    if not svc.is_enabled(svc.host_unit(h)):
+        return "offline", "@st_disabled" if code is None else "@st_stopped"
+    if code:
+        return "offline", why or "@st_failed|%s" % code
+    return "offline", "@st_stopped"
+
+
+def room_locked(h, px):
+    """Whether the running room asks a password: the game file it was made from, and what the proxy saw of the room."""
+    if not px.get("created"):
+        return False
+    return bool(C.room_settings(h, C.host_game(h)[0]).get("password")) != ("password" in (px.get("differ") or []))
+
+
+def fresh_start(h):
+    """The owner starts a host or changed its settings: no pause left from earlier ends, its room looked at afresh, and a
+    port that was closed asked again (he may just have opened it)."""
+    for f in (".next_start", "settings_wrong.json", "login_refused.json"):
+        try:
+            os.unlink(os.path.join(P.bot_state(h), f))
+        except OSError:
+            pass
+    pf = os.path.join(P.bot_state(h), "port.json")
+    pc = read_json(pf, {}) or {}
+    if pc and pc.get("verdict") != "open":
+        write_json(pf, dict(pc, t=0), 0o644)
+
+
+def reports24h(h):
+    n = 0
+    cut = time.time() - 86400
+    for f in glob.glob(os.path.join(P.LOGS, "crash", "bot%d_*.txt" % h)):
+        try:
+            if os.path.getmtime(f) >= cut:
+                n += 1
+        except OSError:
+            pass
+    return n
+
+
+def host_entry(h):
+    game, disc = C.host_game(h)
+    env = C.host_env(h)
+    active = svc.is_active(svc.host_unit(h))
+    px = C.proxy_status(h) if active else {}
+    state, reason = host_state(h, active, px)
+    s, _, _ = C.load_settings(h, game)
+    return {"id": h, "game": game, "disc": disc, "port": C.host_port(h, env),
+            "account": M.masked_account(env.get("HOST_ACCOUNT_ID", "")),
+            "name": px.get("room_name") or s["name"], "state": state, "reason": reason,
+            "players": len(px.get("real_players") or {}) if px.get("created") else 0,
+            "dolls": len(px.get("dolls") or {}) if px.get("created") else 0,
+            "max_players": C.max_players(px, s),
+            "enabled": svc.is_enabled(svc.host_unit(h)), "ranked": G.ranked(s), "reports24h": reports24h(h)}
+
+
+def cmd_hosts():
+    return {"ok": True, "hosts": [host_entry(h) for h in C.hosts()]}
+
+
+def free_port(used):
+    p = P.PORT_BASE
+    while p in used:
+        p += 1
+    return p
+
+
+def check_account(acc, pw, need_pw=True):
+    if not isinstance(acc, str) or not ACCOUNT_RE.match(acc.upper()):
+        raise Fail("the account id is 1 to 16 capitals and digits", "account")
+    if pw is None and not need_pw:
+        return acc.upper(), None
+    if not isinstance(pw, str) or not PASSWORD_RE.match(pw):
+        raise Fail("the password is 1 to 16 letters and digits", "password")
+    return acc.upper(), pw
+
+
+def cmd_host_add():
+    r = REQ
+    game = r.get("game", "plus")
+    if game not in T.GAMES:
+        raise Fail("game: mpo or plus", "wrong_game", game)
+    have = C.hosts()
+    if len(have) >= P.MAX_HOSTS:
+        raise Fail("this server runs %d hosts at most" % P.MAX_HOSTS, "too_many_hosts", P.MAX_HOSTS)
+    srv = C.server()
+    disc = (r.get("disc") or "").upper()
+    if not disc:
+        disc = next((d["id"] for d in discs(srv) if d["game"] == game), "")
+    if disc and T.DISCS.get(disc, (game,))[0] != game:
+        raise Fail("disc %s is not a %s disc" % (disc, game), "wrong_game", disc)
+    acc, pw = None, None
+    if r.get("account") or r.get("password"):
+        acc, pw = check_account(r.get("account"), r.get("password"))
+    used = {C.host_port(x) for x in have}
+    port = r.get("port") or free_port(used)
+    if not isinstance(port, int) or isinstance(port, bool) or not 1024 < port < 65536 or port in used:
+        raise Fail("UDP port %s is taken or not a port" % port, "bad_port", port)
+    h = next(i for i in range(1, P.MAX_HOSTS + 1) if i not in have)
+    settings = G.defaults(game)
+    if r.get("settings"):
+        settings = G.merge(settings, r["settings"])
+    os.makedirs(P.CONF, exist_ok=True)
+    env = {"HOST_GAME": game, "HOST_DISC": disc, "UDP_PORT": str(port), "HOST_ACCOUNT_ID": acc or "",
+           "HOST_ACCOUNT_PASSWORD": pw or ""}
+    lines = ["# MPO Host: host %d (mpohost@%d). Root only: it holds the host's SaveMGO account." % (h, h),
+             "# (no comment at the end of a line: systemd would read it as part of the value)"]
+    write_atomic(P.bot_env(h), "\n".join(lines) + "\n", 0o600)
+    set_env_keys(P.bot_env(h), env, 0o600)
+    C.save_settings(h, settings)
+    cfg = D.defaults()
+    C.save_dolls(h, cfg)
+    if not os.path.exists(P.bot_white(h)):
+        write_atomic(P.bot_white(h), "# host %d whitelist: one name a line; only = on: only these names may play\nonly = off\n" % h)
+    for d in (P.bot_state(h), P.bot_events(h)):
+        os.makedirs(d, exist_ok=True)
+    C.names_files(h, cfg, srv)
+    for s in range(1, P.SLOTS + 1):
+        ensure_unit(h, s, game, disc)
+    own_service_dirs(h)
+    kind, done = FW.open_port(port)
+    note_admin(h, "host_add", a=game, b=str(port))
+    if acc and pw and disc:
+        svc.enable(svc.host_unit(h), now=True)
+    return {"ok": True, "host": h, "port": port, "firewall": kind, "firewall_done": done}
+
+
+def own_service_dirs(h):
+    """The folders the services write (the host's and its dolls') belong to the service user, with all that is in them
+    (an earlier version left files of root's there)."""
+    for d in [P.bot_state(h), P.bot_events(h)] + [P.doll_state(P.doll_number(h, s)) for s in range(1, P.SLOTS + 1)]:
+        try:
+            own.make_dirs(d)
+        except OSError:
+            continue
+        own.give_tree(d)
+
+
+def stop_dolls_of(h):
+    for s in range(1, P.SLOTS + 1):
+        svc.stop(svc.doll_unit(P.doll_number(h, s)))
+
+
+def cmd_host_remove():
+    h = need_host()
+    svc.disable(svc.host_unit(h), now=True)
+    stop_dolls_of(h)
+    for f in (P.bot_env(h), P.bot_game(h), P.bot_dolls(h), P.bot_white(h), P.bot_lists(h)):
+        try:
+            os.unlink(f)
+        except OSError:
+            pass
+    shutil.rmtree(P.bot_state(h), ignore_errors=True)
+    for s in range(1, P.SLOTS + 1):
+        shutil.rmtree(P.doll_state(P.doll_number(h, s)), ignore_errors=True)
+    return {"ok": True, "host": h}
+
+
+def cmd_host_service(action):
+    h = need_host()
+    u = svc.host_unit(h)
+    if action == "start":
+        e = read_env(P.bot_env(h))
+        if not e.get("HOST_ACCOUNT_ID") or not e.get("HOST_ACCOUNT_PASSWORD"):
+            raise Fail("host %d has no SaveMGO account yet (account-set)" % h, "no_account", h)
+        waiting = svc.state(u) == "activating"            # in the pause after a failed start: not waited for now
+        fresh_start(h)
+        done = svc.enable(u, now=True) and (svc.restart(u) if waiting else svc.start(u))
+    elif action == "stop":
+        done = svc.disable(u, now=True) and svc.stop(u)
+        stop_dolls_of(h)
+    else:
+        fresh_start(h)
+        done = svc.enable(u) and svc.restart(u)
+    if not done:
+        raise Fail("systemctl refused to %s host %d (systemctl status %s)" % (action, h, u), "service", action)
+    note_admin(h, action)
+    time.sleep(0.3)
+    return {"ok": True, "host": h, "state": host_state(h)[0]}
+
+
+# ---- account ---------------------------------------------------------------------------------------------------------
+
+def cmd_account_get():
+    h = need_host()
+    e = read_env(P.bot_env(h))
+    return {"ok": True, "host": h, "account": e.get("HOST_ACCOUNT_ID", ""), "password_set": bool(e.get("HOST_ACCOUNT_PASSWORD"))}
+
+
+def cmd_account_set():
+    h = need_host()
+    acc, pw = check_account(REQ.get("account"), REQ.get("password"), need_pw=False)
+    vals = {"HOST_ACCOUNT_ID": acc}
+    if pw is not None:
+        vals["HOST_ACCOUNT_PASSWORD"] = pw
+    set_env_keys(P.bot_env(h), vals, 0o600)
+    fresh_start(h)
+    note_admin(h, "account")
+    e = read_env(P.bot_env(h))
+    return {"ok": True, "host": h, "account": M.masked_account(acc), "password_set": bool(e.get("HOST_ACCOUNT_PASSWORD"))}
+
+
+# ---- settings (the game file) ----------------------------------------------------------------------------------------
+
+def applied_settings(h, game):
+    t = read_text(os.path.join(P.bot_run(h), "game.src"))
+    if t is None or not svc.is_active(svc.host_unit(h)):
+        return None, None
+    s, _ = G.parse_file(t, game)
+    return s, G.version(t)
+
+
+def shown(s):
+    """A game file for the program, with this server's real HOST-ONLY (server.env HOST_ONLY; the host bot does not play by default)."""
+    return dict(G.to_json(s), host_only=str(C.server().get("HOST_ONLY", "1")) == "1")
+
+
+def cmd_settings_get():
+    h = need_host()
+    game, _ = C.host_game(h)
+    s, warns, text = C.load_settings(h, game)
+    if text is None:
+        text = G.format_file(s, h)
+    a, av = applied_settings(h, game)
+    rows = T.value_rows(game)
+    return {"ok": True, "host": h, "settings": shown(s), "password_set": bool(s["password"]),
+            "version": G.version(text), "running_same": av == G.version(text) if av else False,
+            "applied": shown(a) if a else None, "pending": G.differ(s, a) if a else [],
+            "warnings": warns + T.plugin_warnings(s["rotation"]), "rows": {"game": game, "decoded": sum(1 for r in rows if r["decoded"]), "total": len(rows)},
+            "room_plan": read_json(os.path.join(P.bot_run(h), "plan.json")) if a else None}
+
+
+def cmd_settings_set():
+    h = need_host()
+    game, _ = C.host_game(h)
+    cur, _, text = C.load_settings(h, game)
+    ver = G.version(text if text is not None else G.format_file(cur, h))
+    base = REQ.get("base")
+    if base is not None and str(base) != ver and not REQ.get("force"):
+        raise Fail("the game file changed since it was read", "settings_changed", ver)
+    new = G.merge(cur, REQ.get("settings") or {})
+    text = C.save_settings(h, new)
+    warns = []
+    if not G.ranked(new) and G.ranked(cur):
+        warns.append("@w_unranked")
+    short = UN.members_short(new, C.host_game(h)[1])
+    if short:
+        warns.append("@w_member_restrict|%d|%d" % short)
+    n = UN.host_uniques(new, C.host_game(h)[1])
+    if n:
+        warns.append("@w_unique_team|%d" % n)
+    warns += T.plugin_warnings(new["rotation"])
+    note_admin(h, "settings", a=G.version(text))
+    takes = "next room"
+    fresh_start(h)
+    if REQ.get("restart") and svc.is_active(svc.host_unit(h)):
+        svc.restart(svc.host_unit(h))
+        takes = "now"
+    elif REQ.get("restart"):
+        takes = "next start"
+    return {"ok": True, "host": h, "version": G.version(text), "takes_effect": takes, "warnings": warns,
+            "room_comment": G.room_comment(new)}
+
+
+def cmd_settings_table():
+    game = REQ.get("game")
+    rows = T.rows_for(game) if game in T.GAMES else T.ROWS
+    return {"ok": True, "rows": [{k: r[k] for k in ("key", "section", "rule", "games", "type", "lo", "hi", "step", "values",
+                                                    "default", "decoded", "where", "zero", "label")} for r in rows],
+            "presets": {str(k): v for k, v in T.PRESETS.items()}, "rules": T.RULES, "maps": T.MAPS,
+            "table": os.path.basename(T.TABLE_PATH)}
+
+
+# ---- dolls -----------------------------------------------------------------------------------------------------------
+
+def ensure_unit(h, s, game, disc):
+    n = P.doll_number(h, s)
+    u = UN.load(n)
+    prof = UN.load_profile(n)
+    if prof is not None:
+        if u and u.get("from_profile"):
+            return u
+        try:
+            u = UN.of_profile(prof, disc)
+            UN.save(n, u)
+            return u
+        except Fail:
+            return None
+    settings = C.load_settings(h)[0]
+    need, room = UN.room_need(settings, game), UN.room_of(settings, game)
+    if UN.fits(u, game, disc, need, room):
+        return u
+    try:
+        u = UN.again(u, s, game, disc, need, room, UN.start_level(C.load_dolls(h), s))
+        own.make_dirs(P.doll_state(n))
+        UN.save(n, u)
+        return u
+    except Fail:
+        return None
+
+
+def way_of(st):
+    """Where a game that starts stands on its way into the room (the brain's `start`), {} when it is not on it:
+    {code (boot, step, slow, network, host, error, failed), at, step, n, of, try, waits_for, since, waits_s, again_s, says (the
+    game's own error message), error, server (the codes in it), words (one English sentence)}."""
+    w = (st.get("brain") or {}).get("start")
+    return w if isinstance(w, dict) and w.get("code") and w["code"] != "in_room" else {}
+
+
+def doll_said(b):
+    """How the last order to a doll ended, by its own brain (status.json brain.said): {kind: order, order_refused, side_changed
+    or side_not_changed, order, arg, from, to, note, why ..., age: seconds since}; {} when there was none in the game that runs."""
+    e = b.get("said")
+    if not isinstance(e, dict) or not e.get("kind"):
+        return {}
+    r = {k: v if isinstance(v, (int, float)) else str(v)[:80] for k, v in e.items() if k != "at" and v not in (None, "")}
+    return dict(r, age=max(0, int(time.time() - float(e.get("at") or time.time()))))
+
+
+def doll_live(h, s, cfg, px, man=None):
+    """man: the manager's last word on this host (manager.json), for the dolls its room's limits keep out."""
+    n = P.doll_number(h, s)
+    st = read_json(os.path.join(P.doll_inst(n), "status.json"), {}) or {}
+    b = st.get("brain") or {}
+    lv = (b.get("level") or {}).get("now") or 0
+    uid = "0x%08X" % P.doll_user_id(s)
+    in_room = uid in (px.get("dolls") or {})
+    active = svc.state(svc.doll_unit(n))
+    oos = os.path.exists(os.path.join(P.doll_state(n), "out_of_soldiers.json"))
+    if in_room:
+        state = "in_room"
+    elif active in ("active", "activating"):
+        state = "starting"
+    elif os.path.exists(os.path.join(P.doll_state(n), "ejected.json")):
+        state = "ejected"
+    elif oos:
+        state = "out_of_soldiers"
+    elif s <= cfg["count"] and ((man or {}).get("units_out") or {}).get(str(s)):
+        state = "unit_out"
+    elif s <= cfg["count"]:
+        state = "waiting"
+    else:
+        state = "stopped"
+    team = (px.get("dolls") or {}).get(uid, {}).get("team", -1)
+    return {"slot": s, "doll": n, "name": cfg["slots"][s - 1]["name"], "state": state, "team": team if team is not None else -1,
+            "level": round(float(lv), 2) if lv else 0, "kills": -1, "deaths": int(b.get("deaths", -1)),
+            "soldiers_left": -1, "reasons": man["units_out"][str(s)] if state == "unit_out" else [],
+            "start": way_of(st) if state == "starting" else {}, "said": doll_said(b) if state == "in_room" else {},
+            "why": "weapon_values" if state in ("waiting", "starting") and C.gate_weapons(h) == "none" else ""}
+
+
+def dolls_answer(h, cfg=None, extra=None):
+    game, disc = C.host_game(h)
+    cfg = cfg or C.load_dolls(h)
+    s, _, _ = C.load_settings(h, game)
+    active = svc.is_active(svc.host_unit(h))
+    px = C.proxy_status(h) if active else {}
+    is_ranked = bool(px.get("real_combat")) if px.get("created") else G.ranked(s)
+    most = max(0, int(s["values"].get("max_players", 6)) - 1)
+    slots = []
+    room = C.room_settings(h, game) if active else s
+    for sl in cfg["slots"]:
+        e = D.effective(cfg, sl["slot"], is_ranked)
+        n = P.doll_number(h, sl["slot"])
+        u = UN.load(n)
+        prof, pfit = UN.load_profile(n), None
+        if prof is not None:
+            # the slot's own name and level are the doll's now (a rename or a level set since on DOLLS)
+            prof = dict(prof, name=sl["name"])
+            if sl.get("auto") is not None or sl.get("level") is not None:
+                prof["level"] = "auto" if sl.get("auto") else (sl.get("level") or e["level"])
+                prof.update({k: sl[k] for k in ("auto_min", "auto_max") if sl.get("auto") and sl.get(k)})
+            try:
+                pfit = UN.fit_summary(prof, game, room)
+            except Fail:
+                pfit = None                       # tools/units or its private part is not installed
+        slots.append(dict(sl, enabled=sl["slot"] <= cfg["count"], effective_level=e["said"], doll=n,
+                          user_id="0x%08X" % P.doll_user_id(sl["slot"]),
+                          unit=UN.summary(u), unit_request=(u or {}).get("request"), unit_written=UN.written_for(n, disc),
+                          profile=prof, profile_fit=pfit))
+    man = (read_json(os.path.join(P.STATE, "manager.json"), {}) or {}).get("hosts", {}).get(str(h), {})
+    a = {"ok": True, "host": h, "game": game, "count": cfg["count"], "level": cfg["level"], "team": cfg["team"],
+         "auto": cfg["auto"], "auto_min": cfg["auto_min"], "auto_max": cfg["auto_max"], "ranked_floor": cfg["ranked_floor"],
+         "seat_for_player": cfg["seat_for_player"], "host_notices": cfg["host_notices"], "names": [sl["name"] for sl in cfg["slots"]], "most": most,
+         "ranked": is_ranked, "slots": slots, "live": [doll_live(h, sl["slot"], cfg, px, man) for sl in cfg["slots"]
+                                                      if sl["slot"] <= cfg["count"]],
+         "waiting_code": man.get("waiting_code", ""), "waiting_why": man.get("waiting_why", ""),
+         "unit_note": "" if game == "mpo" or UN.plausible_table(disc) else
+         "@w_unit_no_table|3"}
+    if extra:
+        a.update(extra)
+    return a
+
+
+def real_names(h):
+    """Real players' names in the room now, as the host's lobby proxy learnt them (the room's details)."""
+    px = C.proxy_status(h) if svc.is_active(svc.host_unit(h)) else {}
+    return [v.get("name") for v in (px.get("real_players") or {}).values() if isinstance(v, dict) and v.get("name")]
+
+
+def apply_names(cfg, names, h):
+    want = [sl["name"] for sl in cfg["slots"]]
+    for i, n in enumerate(names[:P.SLOTS]):
+        want[i] = n
+    warns = D.check_names(want, real_names(h))
+    renamed = []
+    for i, n in enumerate(want):
+        if cfg["slots"][i]["name"] != n:
+            renamed.append([cfg["slots"][i]["name"], n])
+            cfg["slots"][i]["name"] = n
+    return renamed, warns
+
+
+def save_dolls_and_tell(h, cfg, renamed):
+    C.save_dolls(h, cfg)
+    C.names_files(h, cfg)
+    for old, new in renamed:
+        L.write("bot%d" % h, "@lg_doll_rename|%s|%s" % (old, new))
+        note_admin(h, "rename", a=old, b=new)
+
+
+def cmd_dolls_set():
+    h = need_host()
+    cfg = C.load_dolls(h)
+    game, disc = C.host_game(h)
+    s, _, _ = C.load_settings(h, game)
+    most = max(0, int(s["values"].get("max_players", 6)) - 1)
+    renamed, warns = [], []
+    if "names" in REQ:
+        if not isinstance(REQ["names"], list) or not all(isinstance(x, str) for x in REQ["names"]):
+            raise Fail("names: a list of 6 names", "bad_json")
+        renamed, warns = apply_names(cfg, REQ["names"], h)
+    notices = cfg["host_notices"]
+    cfg = D.apply_host_fields(cfg, REQ, max(most, cfg["count"] if "count" not in REQ else 0))
+    if cfg["host_notices"] != notices:
+        host_order(h, "notices " + ("on" if cfg["host_notices"] else "off"))      # (and at each host start: mpohost-run)
+    for sl in REQ.get("slots") or []:
+        if not isinstance(sl, dict):
+            raise Fail("slots: a list of objects", "bad_json")
+        D.apply_slot_fields(cfg, sl.get("slot"), sl)
+        if sl.get("unit") is not None:
+            set_unit(h, sl["slot"], game, disc, sl["unit"])
+    save_dolls_and_tell(h, cfg, renamed)
+    for i in range(1, cfg["count"] + 1):
+        ensure_unit(h, i, game, disc)
+    note_admin(h, "dolls", a=str(cfg["count"]), b=str(cfg["level"]))
+    return dolls_answer(h, cfg, {"renamed": renamed, "warnings": warns})
+
+
+def set_unit(h, slot, game, disc, req):
+    if not isinstance(req, dict):
+        raise Fail("unit: an object {profile, seed, count, types}", "unit", "request")
+    settings = C.load_settings(h)[0]
+    u = UN.make(game, disc, req, UN.room_need(settings, game), UN.room_of(settings, game),
+                UN.start_level(C.load_dolls(h), slot))
+    n = P.doll_number(h, slot)
+    own.make_dirs(P.doll_state(n))
+    UN.save_profile(n, None)                # a generated unit takes the place of an edited doll
+    UN.save(n, u)
+    return u
+
+
+def check_profile(game, disc, prof):
+    """(the profile to store, warnings): without the items no soldier can use online, each said; refused when it breaks a
+    rule."""
+    prof, dropped = UN.clean_profile(prof)
+    errs = UN.profile_errors(prof, game, disc)
+    if errs:
+        raise UN.refused(errs)
+    return prof, ["@w_doll_%s|%s" % (d["code"], "|".join([d["path"]] + [str(a) for a in d["args"]])) for d in dropped]
+
+
+def profile_slot_fields(prof):
+    """The doll's name and level of a profile, as doll-set's own fields (what the request itself says wins)."""
+    f = {}
+    if prof.get("name"):
+        f["name"] = prof["name"]
+    if prof.get("level") == "auto":
+        f.update(auto=True, auto_min=prof.get("auto_min", 1), auto_max=prof.get("auto_max", 10))
+    elif "level" in prof:
+        f.update(auto=False, level=prof["level"])
+    return f
+
+
+def set_profile(h, slot, game, disc, prof):
+    """An edited doll (doll-set / doll-add {profile}, checked before): stored, its unit made; warnings when it does not
+    fit the room it would join. None: the doll goes back to a generated unit."""
+    n = P.doll_number(h, slot)
+    if prof is None:
+        UN.move_doll(n, None)
+        ensure_unit(h, slot, game, disc)
+        return []
+    u = UN.of_profile(prof, disc)
+    UN.save_profile(n, prof)
+    UN.save(n, u)
+    room = C.room_settings(h, game) if svc.is_active(svc.host_unit(h)) else C.load_settings(h, game)[0]
+    return ["@w_doll_unit_out|%d|%s|%s%s" % (slot, r["path"], r["code"], "".join("|%s" % a for a in r["args"]))
+            for r in UN.fit(prof, game, room)[1]]
+
+
+def cmd_unit_catalog():
+    h = need_host()
+    game, disc = C.host_game(h)
+    disc = str(REQ.get("disc") or disc or "").upper()
+    if disc not in T.DISCS:
+        raise Fail("disc: one of %s" % ", ".join(sorted(T.DISCS)), "disc", disc)
+    return {"ok": True, "host": h, "disc": disc, "catalog": UN.catalogue(T.DISCS[disc][0], disc)}
+
+
+def cmd_profile_check():
+    h = need_host()
+    game, disc = C.host_game(h)
+    prof, dropped = UN.clean_profile(REQ.get("profile"))
+    errs = UN.profile_errors(prof, game, disc)
+    room = C.room_settings(h, game) if svc.is_active(svc.host_unit(h)) else C.load_settings(h, game)[0]
+    a = {"ok": True, "host": h, "valid": not errs, "errors": errs,
+         "notes": dropped + (UN.profile_notes(prof, disc) if not errs else []),
+         "fit": UN.fit_summary(prof, game, room) if not errs else None}
+    if dropped:
+        a["profile"] = prof                     # as it would be stored
+    return a
+
+
+def cmd_doll_set():
+    h = need_host()
+    cfg = C.load_dolls(h)
+    game, disc = C.host_game(h)
+    s = REQ.get("slot")
+    prof, dropped = REQ.get("profile"), []
+    if prof is not None:
+        prof, dropped = check_profile(game, disc, prof)
+    req = dict(profile_slot_fields(prof) if prof is not None else {}, **REQ)
+    D.apply_slot_fields(cfg, s, req)
+    renamed, warns = [], []
+    if "name" in req:
+        names = [sl["name"] for sl in cfg["slots"]]
+        if not isinstance(req["name"], str):
+            raise Fail("name: a text", "doll_name", "-")
+        names[s - 1] = req["name"]
+        renamed, warns = apply_names(cfg, names, h)
+    if "enabled" in REQ:
+        if REQ["enabled"] and s > cfg["count"]:
+            cfg["count"] = s
+        elif not REQ["enabled"] and s <= cfg["count"]:
+            D.remove_slot(cfg, s)
+    if "profile" in REQ:
+        warns = warns + dropped + set_profile(h, s, game, disc, prof)
+    elif REQ.get("unit") is not None:
+        set_unit(h, s, game, disc, REQ["unit"])
+    save_dolls_and_tell(h, cfg, renamed)
+    return dolls_answer(h, cfg, {"renamed": renamed, "warnings": warns})
+
+
+def cmd_doll_add():
+    h = need_host()
+    cfg = C.load_dolls(h)
+    game, disc = C.host_game(h)
+    s, _, _ = C.load_settings(h, game)
+    most = max(0, int(s["values"].get("max_players", 6)) - 1)
+    if cfg["count"] >= min(P.SLOTS, most):
+        raise Fail("the room holds no more dolls (%d)" % min(P.SLOTS, most), "doll_full", min(P.SLOTS, most))
+    prof, dropped = REQ.get("profile"), []
+    if prof is not None:
+        prof, dropped = check_profile(game, disc, prof)
+    cfg["count"] += 1
+    slot = cfg["count"]
+    req = dict(profile_slot_fields(prof) if prof is not None else {}, **REQ)
+    D.apply_slot_fields(cfg, slot, {k: req[k] for k in ("level", "auto", "auto_min", "auto_max", "team") if k in req})
+    renamed, warns = [], []
+    if "name" in req:
+        names = [sl["name"] for sl in cfg["slots"]]
+        names[slot - 1] = req["name"]
+        renamed, warns = apply_names(cfg, names, h)
+    UN.drop(P.doll_number(h, slot), "ejected.json", "crashed.json")         # an added doll may join
+    if prof is not None:
+        warns = warns + dropped + set_profile(h, slot, game, disc, prof)
+    elif REQ.get("unit") is not None:
+        set_unit(h, slot, game, disc, REQ["unit"])
+    else:
+        ensure_unit(h, slot, game, disc)
+    save_dolls_and_tell(h, cfg, renamed)
+    return dolls_answer(h, cfg, {"slot": slot, "renamed": renamed, "warnings": warns})
+
+
+def cmd_doll_remove():
+    h = need_host()
+    cfg = C.load_dolls(h)
+    s = REQ.get("slot")
+    if not isinstance(s, int) or isinstance(s, bool):
+        raise Fail("slot: 1 to %d" % P.SLOTS, "doll_slot", s)
+    count = cfg["count"]
+    D.remove_slot(cfg, s)
+    # the slots after it move down one: their units' and profiles' files with them; the last one's go
+    for k in range(s, count):
+        UN.move_doll(P.doll_number(h, k), P.doll_number(h, k + 1))
+    UN.move_doll(P.doll_number(h, count), None)
+    save_dolls_and_tell(h, cfg, [])
+    note_admin(h, "doll_remove", a=str(s))
+    return dolls_answer(h, cfg)
+
+
+def cmd_doll_order():
+    h = need_host()
+    s = REQ.get("slot")
+    order = REQ.get("order", "")
+    if not isinstance(s, int) or not 1 <= s <= P.SLOTS:
+        raise Fail("slot: 1 to %d" % P.SLOTS, "doll_slot", s)
+    if not isinstance(order, str):
+        raise Fail("order: a text", "usage", order)
+    order = " ".join(order.split())
+    if order == "join":
+        # the owner brings a doll back that was ejected from the room (or is held after crashes): the manager starts it
+        n = P.doll_number(h, s)
+        UN.drop(n, "ejected.json", "crashed.json")
+        note_admin(h, "doll_back", a=C.load_dolls(h)["slots"][s - 1]["name"])
+        return {"ok": True, "host": h, "slot": s, "sent": order}
+    # the doll's role: written as "order <role>"; its weapons come from its save (no loadout order)
+    m = re.match(r"^(?:order )?(free|objective|hide|defend|follow (.+)|target (.+)|team (red|blue|auto))$", order)
+    if re.match(r"^(?:order )?loadout\b", order):
+        raise Fail("a doll's weapons come from its unit (its save): no loadout order", "doll_order", order)
+    if m:
+        who = m.group(2) or m.group(3)
+        if who is not None and not PLAYER_RE.match(who):
+            raise Fail("a player's name: 1 to 16 printable characters", "usage", who)
+        order = "order " + m.group(1)
+    elif not re.match(r"^(leave|level (auto|[1-9]|10))$", order):
+        raise Fail("order: join, leave, level <1-10>, level auto, free, objective, hide, defend, follow NAME, target NAME, "
+                   "team red|blue|auto", "usage", order)
+    n = P.doll_number(h, s)
+    path = os.path.join(P.doll_inst(n), "command")
+    if not svc.is_active(svc.doll_unit(n)) or not os.path.isdir(os.path.dirname(path)) or os.path.islink(path):
+        raise Fail("doll %d is not running" % s, "doll_not_running", s)
+    if order == "leave":
+        # through the manager: it leaves as a player does, is cut when that fails, and comes back as it is set now (a new unit)
+        write_json(os.path.join(P.doll_state(n), "owner_leave.json"), {"t": now_ms()}, 0o644)
+        note_admin(h, "doll_again", a=C.load_dolls(h)["slots"][s - 1]["name"])
+        return {"ok": True, "host": h, "slot": s, "sent": order}
+    own.append(path, order + "\n")
+    return {"ok": True, "host": h, "slot": s, "sent": order}
+
+
+def cmd_unit_get():
+    h = need_host()
+    s = REQ.get("slot")
+    if not isinstance(s, int) or not 1 <= s <= P.SLOTS:
+        raise Fail("slot: 1 to %d" % P.SLOTS, "doll_slot", s)
+    n = P.doll_number(h, s)
+    u = UN.load(n)
+    _, disc = C.host_game(h)
+    return {"ok": True, "host": h, "slot": s, "unit": u, "summary": UN.summary(u), "written": UN.written_for(n, disc)}
+
+
+# ---- the owner's saves (the discs' templates: the host's save and the source of each doll's) -------------------------
+
+def cmd_saves():
+    out = []
+    for disc in sorted(T.DISCS):
+        info = UN.template_info(disc)
+        if info:
+            out.append(dict(info, max_soldiers=UN.max_soldiers(disc), old=UN.template_old(disc)))
+    return {"ok": True, "saves": out, "dir": UN.saves_dir()}
+
+
+def cmd_saves_refresh():
+    """The saves made ready by an older version made ready again (install.sh at every update, before the hosts restart)."""
+    done, failed = UN.refresh_templates()
+    return {"ok": True, "refreshed": done, "failed": [{"disc": d, "why": w} for d, w in failed]}
+
+
+def cmd_save_add():
+    disc = str(REQ.get("disc") or "").upper()
+    if REQ.get("archive"):
+        try:
+            blob = base64.b64decode(REQ["archive"], validate=True)
+        except (ValueError, TypeError):
+            raise Fail("archive: base64 of a .zip or .tar.gz", "save", "archive")
+        if len(blob) > 64 << 20:
+            raise Fail("archive: 64 MB at most", "save", "archive")
+        info = UN.make_template(disc, blob=blob)
+    elif REQ.get("path"):
+        info = UN.make_template(disc, src=str(REQ["path"]))
+    else:
+        raise Fail("save-add: {disc, archive (base64 .zip / .tar.gz of the save folder) or path}", "usage", "save-add")
+    for h in C.hosts():
+        if C.host_game(h)[1] == disc:
+            note_admin(h, "save", a=disc, b=info.get("template", ""))
+    bad = [n for n in (UN.host_uniques(C.load_settings(h)[0], disc) for h in C.hosts() if C.host_game(h)[1] == disc) if n]
+    return {"ok": True, "save": dict(info, max_soldiers=UN.max_soldiers(disc)), "warnings": ["@w_unique_team|%d" % bad[0]] if bad else []}
+
+
+# ---- the custom maps (mpohostlib/stages.py) ----------------------------------------------------------------------------
+
+def maps_discs():
+    """The discs whose games play custom maps (MPO+) that a host of this server has; without a host, the disc images here."""
+    d = [C.host_game(h)[1] for h in C.hosts()] or [os.path.basename(f)[:-4] for f in glob.glob(os.path.join(C.server()["DISC_DIR"], "*.iso"))]
+    return sorted({x for x in d if x in S.REGION})
+
+
+def cmd_maps():
+    srv = C.server()
+    return dict({"ok": True, "source": S.source(srv), "address": bool(S.address(srv)), "names": {m: S.CUSTOM[m]["id"] for m in S.CUSTOM},
+                 "playing": {str(h): os.path.basename(S.kept(P.bot_run(h))) for h in C.hosts()}}, **S.state())
+
+
+def cmd_maps_fetch():
+    """The owner's button: asked now, whatever the pauses. It takes minutes, so it runs by itself and `maps` tells how it stands."""
+    srv, discs = C.server(), maps_discs()
+    if not S.address(srv):
+        raise Fail("this server has a network of its own and no address for the custom maps (UPDATE_URL)", "maps_off")
+    if not discs:
+        raise Fail("no MPO+ disc on this server: only MPO+ has custom maps", "maps_disc")
+    w = S.state()["work"]
+    if not (w and not w.get("done")):
+        subprocess.Popen([sys.executable, "-B", os.path.abspath(__file__), "maps-work"], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+        for _ in range(50):                     # until it says so itself, so that the next `maps` shows it
+            time.sleep(0.1)
+            n = S.state()["work"]
+            if n and n.get("since") != (w or {}).get("since"):
+                break
+    return cmd_maps()
+
+
+def cmd_maps_work():
+    """The job maps-fetch starts (not for the program): as the services' own user, since it reads what the network sent."""
+    srv, discs, ids = C.server(), maps_discs(), own.service_ids()
+    if ids:
+        os.setgroups([])
+        os.setgid(ids[1])
+        os.setuid(ids[0])
+    S.everything(srv, discs)
+
+
+def cmd_maps_add():
+    if REQ.get("archive"):
+        try:
+            blob = base64.b64decode(REQ["archive"], validate=True)
+        except (ValueError, TypeError):
+            raise Fail("archive: base64 of a .zip or .tar.gz", "maps_bad", "archive")
+        if len(blob) > 128 << 20:
+            raise Fail("archive: 128 MB at most", "maps_bad", "size")
+        fd, fn = tempfile.mkstemp(prefix="mpohost-maps.")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(blob)
+            r = S.add(fn)
+        finally:
+            os.unlink(fn)
+    elif REQ.get("path"):
+        r = S.add(str(REQ["path"]))
+    else:
+        raise Fail("maps-add: {archive (base64 .zip / .tar.gz of a folder with the maps) or path}", "usage", "maps-add")
+    return dict(cmd_maps(), added=r["maps"], incomplete=r["incomplete"])
+
+
+def cmd_maps_source():
+    v = REQ.get("source")
+    if v not in ("savemgo", "own"):
+        raise Fail("maps-source: {source: savemgo or own}", "usage", "maps-source")
+    if v == "own" and not S.state()["own"]:
+        raise Fail("no maps of your own are on this server yet (maps-add)", "maps_none")
+    set_env_keys(P.server_env(), {"MAPS_SOURCE": v}, 0o644)
+    return cmd_maps()
+
+
+# ---- network ---------------------------------------------------------------------------------------------------------
+
+HOSTNAME_RE = re.compile(r"^[A-Za-z0-9.-]{1,253}$")
+
+
+def cmd_network_get():
+    return dict({"ok": True}, **C.network())
+
+
+def cmd_network_set():
+    r = REQ
+    vals = {}
+    if "custom" in r:
+        vals["NETWORK_CUSTOM"] = "1" if r["custom"] else "0"
+    for k, key in (("gate", "GATE_HOST"), ("stun", "STUN_HOST"), ("web", "WEB_HOST")):
+        if k in r:
+            if not isinstance(r[k], str) or not HOSTNAME_RE.match(r[k]):
+                raise Fail("%s: a host name or an address" % k, "bad_host", r[k])
+            vals[key] = r[k]
+    if "stun2" in r:                        # "": no second STUN server
+        w = [x for x in re.split(r"[,\s]+", r["stun2"].strip()) if x] if isinstance(r["stun2"], str) else [None]
+        if len(w) != len(C.stun_list(r["stun2"] if w != [None] else "")):
+            raise Fail("stun2: names or addresses, with a comma between them, or nothing", "bad_host", r["stun2"])
+        vals["STUN2_HOST"] = r["stun2"]
+    for k, key in (("gate_port", "GATE_PORT"), ("stun_port", "STUN_PORT"), ("stun2_port", "STUN2_PORT"), ("web_port", "WEB_PORT")):
+        if k in r:
+            if isinstance(r[k], bool) or not isinstance(r[k], int) or not 0 < r[k] < 65536:
+                raise Fail("%s: 1 to 65535" % k, "bad_port", r[k])
+            vals[key] = str(r[k])
+    if "hold_slow" in r:                    # the protection of slow players, from each host's next start on
+        vals["HOLD_SLOW_PLAYERS"] = "1" if r["hold_slow"] else "0"
+    set_env_keys(P.server_env(), vals, 0o644)
+    if r.get("restart"):
+        for h in C.hosts():
+            if svc.is_active(svc.host_unit(h)):
+                svc.restart(svc.host_unit(h))
+    return cmd_network_get()
+
+
+# ---- players, lists, schedule ----------------------------------------------------------------------------------------
+
+def lists_read(h):
+    return C.lists_read(h)
+
+
+def lists_write(h, black, white, only):
+    write_atomic(P.blacklist(), "# MPO Host: every host's blacklist, one name a line\n" + "".join(n + "\n" for n in black))
+    write_atomic(P.bot_white(h), "# host %d whitelist: one name a line; only = on: only these names may play\nonly = %s\n%s" % (
+        h, "on" if only else "off", "".join(n + "\n" for n in white)))
+    # every host's brain reads its own lists file (the blacklist is every host's)
+    for x in set(C.hosts()) | {h}:
+        C.write_lists_file(x)
+
+
+def cmd_lists(c):
+    h = need_host()
+    black, white, only = lists_read(h)
+    warns = []
+    if REQ.get("on") and (c == "lists-auto" and not C.lists_ok(h) or c == "white-only" and not C.white_ok(h)):
+        # the brain would eject on join: not proven yet (config.BLACK_DISCS, WHITE_DISCS); switching off always works
+        raise Fail(C.WHITE_OFF_TEXT if c == "white-only" else C.LISTS_OFF_TEXT, "lists_off")
+    if c in ("list-add", "list-remove"):
+        name = REQ.get("name")
+        if not isinstance(name, str) or not PLAYER_RE.match(name):
+            raise Fail("a player's name: 1 to 16 printable characters", "usage", name)
+        lst = white if REQ.get("list") == "white" else black
+        if REQ.get("list") not in ("white", "black"):
+            raise Fail("list: black or white", "usage", REQ.get("list"))
+        while name in lst:
+            lst.remove(name)
+        if c == "list-add":
+            lst.append(name)
+            if not (C.white_ok(h) if lst is white else C.lists_ok(h)):
+                warns.append("@w_lists_off")            # stored; the lists do nothing in this version
+            elif not C.lists_auto(h):
+                warns.append("@w_lists_auto_off")       # stored; the owner's switch is off
+        lists_write(h, black, white, only)
+    elif c == "white-only":
+        only = bool(REQ.get("on"))
+        lists_write(h, black, white, only)
+    elif c == "lists-auto":
+        write_atomic(P.bot_lists(h), "# host %d: auto = on: its host bot ejects by the lists (off until the owner turns it "
+                     "on)\nauto = %s\n" % (h, "on" if REQ.get("on") else "off"))
+        C.write_lists_file(h)
+    return {"ok": True, "host": h, "black": black, "white": white, "white_only": only, "lists_auto": C.lists_auto(h),
+            "kick_ok": C.kick_ok(h), "kick_why": C.kick_why(h)[0], "lists_ok": C.lists_ok(h), "white_ok": C.white_ok(h), "warnings": warns}
+
+
+def host_order(h, line):
+    path = os.path.join(P.host_inst(h), "command")
+    if svc.is_active(svc.host_unit(h)) and os.path.isdir(os.path.dirname(path)) and not os.path.islink(path):
+        own.append(path, line + "\n")
+        return True
+    return False
+
+
+def cmd_kick():
+    h = need_host()
+    if not C.kick_ok(h):
+        raise Fail(C.kick_why(h)[1], "kick_off", C.host_disc(h) or "-")
+    name = REQ.get("name")
+    if not isinstance(name, str) or not PLAYER_RE.match(name):
+        raise Fail("a player's name: 1 to 16 printable characters", "usage", name)
+    if name.lower() in {sl["name"].lower() for sl in C.load_dolls(h)["slots"]}:
+        raise Fail("a doll leaves by doll-remove or doll-order leave", "kick_doll", name)
+    # the host bot goes to cover first, 12 s at most (`kick`), or ejects him where it stands (`kick-now`: {now: true})
+    sent = host_order(h, ("kick-now " if REQ.get("now") else "kick ") + name)
+    note_admin(h, "kick_order", a=name, b="now" if REQ.get("now") else "")
+    return {"ok": True, "host": h, "sent": sent}
+
+
+def cmd_host_order():
+    """The host bot's HOST-ONLY MENU for the owner: RESTART GAME (the game starts again in the same room, the players
+    stay) and SEND EJECTION WARNING to a player."""
+    h = need_host()
+    order = REQ.get("order")
+    if not isinstance(order, str):
+        raise Fail("order: restart-game, or warn <player's name>", "usage", order)
+    order = " ".join(order.split())
+    m = re.match(r"^warn (.+)$", order)
+    if m:
+        if not PLAYER_RE.match(m.group(1)):
+            raise Fail("a player's name: 1 to 16 printable characters", "usage", m.group(1))
+        if m.group(1).lower() in {sl["name"].lower() for sl in C.load_dolls(h)["slots"]}:
+            raise Fail("a doll gets no ejection warning", "kick_doll", m.group(1))
+    elif order != "restart-game":
+        raise Fail("the host bot takes restart-game or warn <player's name>", "host_order", order)
+    if not host_order(h, order):
+        raise Fail("host %d is not running" % h, "host_not_running", h)
+    note_admin(h, "host_order", a=order)
+    return {"ok": True, "host": h, "sent": order}
+
+
+def cmd_schedule_get():
+    return {"ok": True, "schedule": C.server().get("SCHEDULE", "off")}
+
+
+def cmd_schedule_set():
+    v = str(REQ.get("value", "off")).strip()
+    m = re.match(r"^(\d{1,2})(?::(\d{2}))?$", v)
+    if v != "off" and not (m and int(m.group(1)) < 24 and int(m.group(2) or 0) < 60):
+        raise Fail("off, an hour (0 to 23) or HH:MM (UTC)", "usage", v)
+    set_env_keys(P.server_env(), {"SCHEDULE": v}, 0o644)
+    timer = os.path.join(P.SYSTEMD, "mpohost-daily.timer")
+    if v == "off":
+        svc.disable("mpohost-daily.timer", now=True)
+    else:
+        hh, mm = int(m.group(1)), int(m.group(2) or 0)
+        write_atomic(timer, "[Unit]\nDescription=MPO Host: the daily restart of the hosts with no real player\n\n"
+                            "[Timer]\nOnCalendar=*-*-* %02d:%02d:00 UTC\nPersistent=false\n\n[Install]\nWantedBy=timers.target\n" % (hh, mm))
+        write_atomic(os.path.join(P.SYSTEMD, "mpohost-daily.service"),
+                     "[Unit]\nDescription=MPO Host: the daily restart of the hosts with no real player\n\n"
+                     "[Service]\nType=oneshot\nExecStart=/usr/local/bin/mpohost-agent scheduled-restart\n")
+        svc.daemon_reload()
+        svc.enable("mpohost-daily.timer", now=True)
+    return {"ok": True, "schedule": v}
+
+
+def cmd_scheduled_restart():
+    restarted, kept = [], []
+    for h in C.hosts():
+        if not svc.is_active(svc.host_unit(h)):
+            continue
+        px = C.proxy_status(h)
+        if px.get("created") and px.get("real_players"):
+            kept.append(h)
+        else:
+            svc.restart(svc.host_unit(h))
+            note_admin(h, "restart", a="daily")
+            restarted.append(h)
+    return {"ok": True, "restarted": restarted, "kept": kept}
+
+
+# ---- status ----------------------------------------------------------------------------------------------------------
+
+def proc_rss_mb(pid):
+    for line in (read_text("/proc/%d/status" % pid, "") or "").splitlines():
+        if line.startswith("VmRSS:"):
+            return int(line.split()[1]) // 1024
+    return 0
+
+
+def members(h):
+    """The host's game instance and runtime, and its dolls': (name, kind, [pids])."""
+    outl = []
+    st = read_json(os.path.join(P.host_inst(h), "status.json"), {}) or {}
+    outl.append(("host", "host", [p for p in (st.get("pid"), st.get("runtime_pid")) if p]))
+    for s in range(1, P.SLOTS + 1):
+        n = P.doll_number(h, s)
+        d = read_json(os.path.join(P.doll_inst(n), "status.json"), {}) or {}
+        if d.get("state") not in (None, "stopped", "failed") and svc.is_active(svc.doll_unit(n)):
+            outl.append(("doll%d" % s, "doll", [p for p in (d.get("pid"), d.get("runtime_pid")) if p]))
+    return outl
+
+
+CPU_CACHE = {}
+
+
+def cpu_of(h, sample=0.2):
+    """Each member's CPU over the time since the last call (`watch`, or the cache file of the last `status`, when it is
+    0.3 to 30 s old), else over a `sample` second wait."""
+    ms = members(h)
+    clk = os.sysconf("SC_CLK_TCK")
+    cache_path = os.path.join(P.STATE, ".cpu_cache_bot%d.json" % h)
+    prev = CPU_CACHE.get(h) or read_json(cache_path, {}) or {}
+    now = time.time()
+    pids = [p for _, _, ps in ms for p in ps]
+    if prev.get("t") and 0.3 <= now - prev["t"] <= 30 and all(str(p) in prev.get("ticks", {}) for p in pids):
+        t0 = {p: prev["ticks"][str(p)] for p in pids}
+        dt = now - prev["t"]
+    else:
+        t0 = {p: (svc.proc_ticks(p) or (0,))[0] for p in pids}
+        time.sleep(sample)
+        dt = sample
+    res, host_pct, dolls_pct = [], 0.0, 0.0
+    for name, kind, ps in ms:
+        pct, rss = 0.0, 0
+        for p in ps:
+            t1 = svc.proc_ticks(p)
+            if t1 and p in t0:
+                pct += 100.0 * (t1[0] - t0[p]) / clk / dt
+                rss += proc_rss_mb(p)
+        res.append({"name": name, "kind": kind, "pct": round(pct, 1), "rss_mb": rss})
+        if kind == "host":
+            host_pct += pct
+        else:
+            dolls_pct += pct
+    ticks = {str(p): (svc.proc_ticks(p) or (0,))[0] for p in pids}
+    CPU_CACHE[h] = {"t": time.time(), "ticks": ticks}
+    try:
+        write_json(cache_path, CPU_CACHE[h], 0o644)
+    except OSError:
+        pass
+    return {"host_pct": round(host_pct, 1), "dolls_pct": round(dolls_pct, 1), "members": res}
+
+
+def players(h, px, cfg):
+    """Who is in the room. kills, deaths, points: this game's, from the host's brain (status.json brain.score: {lobby user id:
+    [kills, deaths, points]}, read from the game's own player sets); -1 for what nobody counted, never an invented 0."""
+    if not px.get("created"):
+        return []
+    hb = (read_json(os.path.join(P.host_inst(h), "status.json"), {}) or {}).get("brain") or {}
+    score = hb.get("score") if isinstance(hb.get("score"), dict) else {}
+
+    def counted(uid, deaths=-1):
+        v = score.get(str(uid))
+        v = v if isinstance(v, list) and len(v) == 3 and all(isinstance(x, int) for x in v) else [-1, deaths, -1]
+        return {"kills": v[0], "deaths": v[1], "points": v[2]}
+    plist = [dict({"slot": 0, "name": px.get("host_name") or "HOST", "kind": "host", "doll": 0, "team": (hb.get("me") or {}).get("team", -1),
+                   "level": 0, "ping": -1, "soldiers_left": -1}, **counted(px.get("host_id"), int(hb.get("deaths", -1))))]
+    for uid, v in sorted((px.get("real_players") or {}).items()):
+        v = v if isinstance(v, dict) else {"team": v}
+        team = v.get("team")
+        plist.append(dict({"slot": len(plist), "name": v.get("name") or "PLAYER %s" % uid, "kind": "real", "doll": 0,
+                           "team": team if isinstance(team, int) else -1, "level": 0, "ping": -1, "soldiers_left": -1}, **counted(uid)))
+    for uid, d in sorted((px.get("dolls") or {}).items()):
+        try:
+            s = P.slot_of_id(int(uid, 16))
+        except ValueError:
+            continue
+        live = doll_live(h, s, cfg, px) if s else {}
+        plist.append(dict({"slot": len(plist), "name": d.get("name") or live.get("name", uid), "kind": "doll", "doll": s or 0,
+                           "team": d.get("team", -1) if d.get("team") is not None else -1, "level": live.get("level", 0),
+                           "ping": -1, "soldiers_left": -1}, **counted(int(uid, 16), live.get("deaths", -1))))
+    return plist
+
+
+def cmd_status():
+    hs = C.hosts()
+    h = HOST if HOST in hs else (hs[0] if hs else HOST)
+    res = {"ok": True, "agent": AGENT_VERSION, "version": version_file(), "package": version_file("PACKAGE"), "host": h, "hosts": [host_entry(x) for x in hs],
+           "server": sysinfo(0), "schedule": C.server().get("SCHEDULE", "off")}
+    if h not in hs:
+        res.update(state="offline", reason="@st_no_host", players=[], black=[], white=[], white_only=False, lists_auto=False, kick_ok=False, kick_why="", lists_ok=False, white_ok=False)
+        return res
+    game, disc = C.host_game(h)
+    active = svc.is_active(svc.host_unit(h))
+    px = C.proxy_status(h) if active else {}
+    state, reason = host_state(h, active, px)
+    s, _, _ = C.load_settings(h, game)
+    hst = read_json(os.path.join(P.host_inst(h), "status.json"), {}) or {}
+    room = (hst.get("brain") or {}).get("room") or {}
+    cfg = C.load_dolls(h)
+    man = (read_json(os.path.join(P.STATE, "manager.json"), {}) or {}).get("hosts", {}).get(str(h), {})
+    started = read_text(os.path.join(P.bot_run(h), "started"), "") or ""
+    black, white, only = lists_read(h)
+    a, _ = applied_settings(h, game)
+    mirror = read_json(os.path.join(P.bot_state(h), "dollgate_mirror.json"), {}) or {}
+    rot = [g for g in (mirror.get("games") or []) if g and g[1]] or (a or s)["rotation"]
+    cur = px.get("current") if isinstance(px.get("current"), int) else 0
+    rule_now, mp = (rot[cur] if 0 <= cur < len(rot) else (-1, -1)) if px.get("created") else (-1, -1)
+    res.update({
+        "state": state, "reason": reason, "start": way_of(hst) if state == "starting" else {}, "locked": room_locked(h, px), "room": px.get("room_name") or "", "lobby": next(
+            (x["name"] for x in px.get("lobbies", []) if x.get("kind") == "game"), ""),
+        "game": game, "disc": disc, "rule": rule_now, "map": mp, "rotation_index": cur,
+        "round": 0, "rounds": 0, "time_left_s": room.get("secs_left", -1) if room else -1,
+        "game_age_s": int(time.time() - int(started)) if started.strip().isdigit() and active else -1,
+        "max_players": C.max_players(px, s),
+        "ranked": bool(px.get("ranked")) if px.get("created") else G.ranked(s),
+        "real_combat": bool(px.get("real_combat")) if px.get("created") else G.ranked(s),
+        "players": players(h, px, cfg),
+        "dolls": {"set": cfg["count"], "running": man.get("dolls_running", 0), "in_room": len(px.get("dolls") or {}),
+                  "waiting_code": man.get("waiting_code", ""), "waiting_why": man.get("waiting_why", ""),
+                  "seats": man.get("seats", 0), "free_for_dolls": man.get("free_for_dolls", 0)},
+        "pace": dict(man.get("pace") or {"host": None, "dolls": None, "slow": False, "since": 0, "who": "", "take_out": 0},
+                     **({} if active else {"host": None, "dolls": None, "slow": False, "since": 0, "who": "", "take_out": 0})),
+        "cpu": cpu_of(h), "black": black, "white": white, "white_only": only,
+        "lists_auto": C.lists_auto(h), "kick_ok": C.kick_ok(h), "kick_why": C.kick_why(h)[0], "lists_ok": C.lists_ok(h), "white_ok": C.white_ok(h)})
+    res["server"] = sysinfo(0.2)
+    return res
+
+
+def cmd_watch(args):
+    """watch [seconds] [--since <ms>] [--for <seconds>]: one line every `seconds` (1 by default, 0.5 to 10) with the
+    host's status (as `status`, its CPU over the interval) and the Game Report's events since the last line, until the
+    caller closes the connection or `--for` (3600 s by default) ends: one SSH channel instead of a call a second."""
+    every = 1.0
+    since = int(time.time() * 1000)
+    until = time.monotonic() + 3600
+    if args and re.match(r"^\d+(\.\d+)?$", args[0]):
+        every = min(10.0, max(0.5, float(args[0])))
+    if "--since" in args:
+        since = int(args[args.index("--since") + 1])
+    if "--for" in args:
+        until = time.monotonic() + float(args[args.index("--for") + 1])
+    while time.monotonic() < until:
+        t0 = time.monotonic()
+        st = cmd_status()
+        global REQ
+        REQ = {"since": since, "limit": 2000}
+        try:
+            ev = cmd_events()["events"] if HOST in C.hosts() else []
+        except Fail:
+            ev = []
+        if ev:
+            since = ev[-1]["t"] + 1
+        out({"ok": True, "t": now_ms(), "status": st, "events": ev})
+        time.sleep(max(0.05, every - (time.monotonic() - t0)))
+    return None
+
+
+# ---- logs, events, reports -------------------------------------------------------------------------------------------
+
+def cmd_log():
+    h = need_host()
+    n = REQ.get("lines", 200)
+    n = max(1, min(5000, n if isinstance(n, int) else 200))
+    sec = M.secrets()
+    lines = []
+    for day in reversed(L.days("bot%d" % h)):
+        t = tail_text(os.path.join(P.log_dir("bot%d" % h), day + ".log"), "") or ""
+        lines = t.splitlines() + lines
+        if len(lines) >= n:
+            break
+    lines = lines[-n:]
+    return {"ok": True, "host": h, "lines": ["%d\t%s" % (L.parse_ms(x), M.redact(x[25:] if L.parse_ms(x) else x, sec))
+                                             for x in lines]}
+
+
+def cmd_logs():
+    return {"ok": True, "sources": {s: L.days(s) for s in L.sources()}}
+
+
+def cmd_logs_get():
+    src = REQ.get("source", "")
+    day = REQ.get("day", day_utc())
+    if not re.match(r"^(bot\d+|doll\d+|manager)$", str(src)) or not re.match(r"^\d{4}-\d{2}-\d{2}$", str(day)):
+        raise Fail("source bot<N>, doll<n> or manager; day YYYY-MM-DD", "usage", src)
+    t = tail_text(os.path.join(P.log_dir(src), day + ".log"), "", 32 << 20) or ""      # a whole day (logs.py: 20 MB at most)
+    lines = t.splitlines()
+    lv = REQ.get("level") or ""
+    if lv:
+        lines = [x for x in lines if len(x) > 25 and x[25:26] in lv]
+    find = REQ.get("find")
+    if find:
+        lines = [x for x in lines if str(find).lower() in x.lower()]
+    total = len(lines)
+    frm = max(0, int(REQ.get("from", 0) or 0))
+    n = max(1, min(20000, int(REQ.get("lines", 2000) or 2000)))
+    sec = M.secrets()
+    return {"ok": True, "source": src, "day": day, "total": total, "from": frm,
+            "lines": [M.redact(x, sec) for x in lines[frm:frm + n]]}
+
+
+PROXY_EVENTS = {"room_created": "room_created", "room_ended": "room_ended", "real_joined": "join", "real_left": "leave",
+                "doll_joined": "doll_in_room", "doll_left": "doll_out_of_room", "doll_kicked": "doll_out_of_room",
+                "doll_team": "team", "stats_kept": "report", "stats_sent": "report", "real_join_refused": "join_refused"}
+
+
+def proxy_events(h, since):
+    evs = []
+    names = (read_json(M.seen_path(), {}) or {}).get("ids") or {}         # the proxy's join and leave carry the number alone
+    for f in sorted(glob.glob(os.path.join(P.bot_run(h), "proxy", "events.jsonl"))):
+        for e in json_lines_since(f, since, lambda x: int(float(x.get("t", 0)) * 1000)):
+            k = PROXY_EVENTS.get(e.get("event"))
+            if not k:
+                continue
+            t = int(float(e.get("t", 0)) * 1000)
+            if k == "room_created":
+                x = {"a": e.get("name") or "", "b": "ranked" if e.get("ranked") else "unranked"}
+            elif k == "room_ended":
+                x = {"a": e.get("why", "")}
+            elif k in ("join", "leave", "join_refused"):
+                x = {"a": names.get(str(e.get("id"))) or "PLAYER %s" % e.get("id")}
+            elif k in ("doll_in_room", "doll_out_of_room"):
+                x = {"a": e.get("name") or e.get("id", "")}
+            elif k == "team":
+                x = {"a": e.get("id", ""), "b": str(e.get("team", ""))}
+            else:
+                x = {"a": str(e.get("id", "")), "b": e.get("cmd", ""), "c": "sent" if e.get("event") == "stats_sent" else "kept"}
+            evs.append(dict({"t": t, "type": k, "a": "", "b": "", "c": ""}, **x))
+    return evs
+
+
+def cmd_events():
+    h = need_host()
+    since = int(REQ.get("since", 0) or 0)
+    limit = max(1, min(20000, int(REQ.get("limit", 2000) or 2000)))
+    sec = M.secrets()
+    evs = []
+    first = day_utc(since / 1000 - 86400) if since > 86400000 else ""        # (a day early: no line lost at midnight)
+    for f in sorted(glob.glob(os.path.join(P.bot_events(h), "*.jsonl"))):
+        if os.path.basename(f)[:10] < first:
+            continue                        # one file a day: this one ended before `since`
+        for e in json_lines_since(f, since, lambda x: int(x.get("t", 0))):
+            evs.append({"t": int(e.get("t", 0)), "type": e.get("type", ""), "a": str(e.get("a", "")),
+                        "b": str(e.get("b", "")), "c": str(e.get("c", ""))})
+    evs += proxy_events(h, since)
+    evs.sort(key=lambda e: e["t"])
+    more = len(evs) > limit
+    evs = evs[:limit]
+    for e in evs:
+        for k in ("a", "b", "c"):
+            e[k] = M.redact(e[k], sec)
+    return {"ok": True, "host": h, "events": evs, "more": more, "now": now_ms()}
+
+
+def cmd_reports():
+    rs = []
+    for f in sorted(glob.glob(os.path.join(P.LOGS, "crash", "*.txt")), reverse=True):
+        b = os.path.basename(f)
+        m = re.match(r"^(bot|doll)(\d+)_(.+?)_(\w+)\.txt$", b)
+        if not m:
+            continue
+        try:
+            st = os.stat(f)
+        except OSError:
+            continue
+        src_h = int(m.group(2)) if m.group(1) == "bot" else P.doll_of(int(m.group(2)))[0]
+        rs.append({"name": b[:-4], "host": src_h, "source": m.group(1) + m.group(2), "reason": m.group(4),
+                   "t": int(st.st_mtime * 1000), "size": st.st_size, "what": "@rp_what_" + m.group(4)})
+    return {"ok": True, "reports": rs, "now": now_ms()}
+
+
+def cmd_report():
+    name = str(REQ.get("name", ""))
+    if not re.match(r"^[A-Za-z0-9_.:-]+$", name):
+        raise Fail("no such report", "usage", name)
+    t = read_text(os.path.join(P.LOGS, "crash", name + ".txt"))
+    if t is None:
+        raise Fail("no such report", "no_report", name)
+    sec = M.secrets()
+    return {"ok": True, "name": name, "lines": [M.redact(x, sec) for x in t.splitlines()]}
+
+
+BUNDLE_DAYS_MAX = 7
+BUNDLE_LINES = 20000            # the last lines of each log file in a bundle
+def cmd_support_bundle():
+    """A problem report for the owner to send (A21): the program's versions, the server, every host's settings,
+    dolls, lists, state and events, what the bots decided, the last days' logs and problem reports, the install's logs; masked: account ids
+    and passwords, room passwords, real players' names and numbers (PLAYER-<k>), public IPv4 addresses, MACs, persons'
+    folders; the finished files are searched once more. No save, no disc, no key."""
+    import io
+    import tarfile
+    days = REQ.get("days", 2)
+    days = max(1, min(BUNDLE_DAYS_MAX, days if isinstance(days, int) else 2))
+    sec = M.secrets()
+    ours, lists = [], []
+    for h in C.hosts():
+        ours += [sl["name"] for sl in C.load_dolls(h)["slots"]] + [C.load_settings(h)[0].get("name")] + \
+            [(read_json(f, {}) or {}).get(k) for f in glob.glob(os.path.join(P.STATE, "bot%d" % h, "run*", "proxy", "status.json"))
+             for k in ("host_name", "room_name")]
+        lists += sum(lists_read(h)[:2], [])
+    people = M.People(ours + [D.default_name(i) for i in range(1, P.SLOTS + 1)], lists)
+    files, left_out = {}, []
+
+    def add(name, text):
+        if text is None:
+            return
+        lines = text.splitlines()
+        if len(lines) > BUNDLE_LINES:
+            text = "\n".join(["[%d earlier lines left out]" % (len(lines) - BUNDLE_LINES)] + lines[-BUNDLE_LINES:]) + "\n"
+        files[name] = M.for_report(text, sec, people)
+
+    about = {"version": version_file(), "agent": AGENT_VERSION,
+             "made": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), "days": days}
+    try:
+        about["install_check"] = cmd_install_check()
+    except Exception as e:      # noqa: BLE001 (the bundle is still made)
+        about["install_check"] = {"error": str(e)}
+    try:
+        about["sysinfo"] = sysinfo(0.2)
+    except Exception as e:      # noqa: BLE001
+        about["sysinfo"] = {"error": str(e)}
+    about["hosts"] = [host_entry(h) for h in C.hosts()]
+    add("about.json", json.dumps(about, indent=1, sort_keys=True))
+    add("etc/server.env", read_text(P.server_env()))
+    for h in C.hosts():
+        add("etc/bot%d.game" % h, read_text(P.bot_game(h)))
+        add("etc/bot%d.dolls" % h, read_text(P.bot_dolls(h)))
+        black, white, only = lists_read(h)
+        add("etc/bot%d.lists.json" % h, json.dumps({"black": black, "white": white, "white_only": only,
+                                                        "lists_auto": C.lists_auto(h)}, indent=1))
+        env = read_env(P.bot_env(h))
+        add("etc/bot%d.env" % h, "".join("%s=%s\n" % (k, "***" if "ACCOUNT" in k or "PASSWORD" in k else v)
+                                         for k, v in sorted(env.items())))
+        for f in sorted(glob.glob(os.path.join(P.bot_run(h), "proxy", "status.json"))):
+            add("state/bot%d/proxy_status.json" % h, read_text(f))
+        for f in sorted(glob.glob(os.path.join(P.STATE, "bot%d" % h, "run*", "proxy", "events.jsonl"))):
+            add("state/bot%d/%s_events.jsonl" % (h, os.path.basename(os.path.dirname(os.path.dirname(f)))), tail_text(f))
+        for f in sorted(glob.glob(os.path.join(P.bot_events(h), "*.jsonl")))[-days:]:
+            add("state/bot%d/events_%s" % (h, os.path.basename(f)), tail_text(f))
+        # what the bots saw and did, the game that runs and the one before: the end of each, about 45 minutes
+        who = [("bot%d" % h, os.path.join(P.host_inst(h), "brain"), os.path.join(P.bot_run(h) + ".prev", os.path.basename(P.host_inst(h)), "brain"))]
+        for s in range(1, P.SLOTS + 1):
+            n = P.doll_number(h, s)
+            who.append(("doll%d" % n, os.path.join(P.doll_inst(n), "brain"), os.path.join(P.doll_state(n), "brain.prev")))
+        for name, now, prev in who:
+            for part, d in (("", now), ("_before", prev)):
+                add("state/%s/decisions%s.jsonl" % (name, part), tail_text(os.path.join(d, "decisions.jsonl"), limit=1 << 20))
+    add("state/manager.json", read_text(os.path.join(P.STATE, "manager.json")))
+    for src in L.sources():
+        for day in L.days(src)[-days:]:
+            add("logs/%s/%s.log" % (src, day), tail_text(os.path.join(P.log_dir(src), day + ".log")))
+    since = time.time() - days * 86400
+    for f in sorted(glob.glob(os.path.join(P.LOGS, "crash", "*.txt"))):
+        try:
+            if os.stat(f).st_mtime >= since:
+                add("reports/" + os.path.basename(f), read_text(f))
+        except OSError:
+            pass
+    for b in ("nav_extract.log", "install_apt.log", "build.log"):
+        add("install/" + b, tail_text(os.path.join(P.LOGS, b)))
+    # a last look at the finished texts: a file that still holds what must not leave stays here, and that is said
+    for name in sorted(files):
+        if M.left_in(files[name], sec, people):
+            left_out.append(name)
+            del files[name]
+    buf = io.BytesIO()
+    with tarfile.open(fileobj=buf, mode="w:gz") as tar:
+        for name in sorted(files):
+            data = files[name].encode("utf-8", "replace")
+            ti = tarfile.TarInfo("mpohost_report/" + name)
+            ti.size, ti.mtime, ti.mode = len(data), int(time.time()), 0o600
+            tar.addfile(ti, io.BytesIO(data))
+    raw = buf.getvalue()
+    name = "mpohost_report_%s.tar.gz" % time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+    return {"ok": True, "name": name, "size": len(raw), "files": sorted(files), "left_out": left_out, "players_masked": people.count,
+            "data": base64.b64encode(raw).decode("ascii")}
+
+
+def cmd_redact():
+    sec = M.secrets()
+    for line in sys.stdin:
+        sys.stdout.write(M.redact(line, sec))
+    sys.stdout.flush()
+    return None
+
+
+# ---- main ------------------------------------------------------------------------------------------------------------
+
+def main(argv):
+    global HOST, REQ
+    try:
+        os.nice(5)
+    except OSError:
+        pass
+    if "--host" in argv:
+        i = argv.index("--host")
+        if i + 1 >= len(argv) or not argv[i + 1].isdigit() or not 1 <= int(argv[i + 1]) <= P.MAX_HOSTS:
+            raise Fail("--host 1 to %d" % P.MAX_HOSTS, "usage", "--host")
+        HOST = int(argv[i + 1])
+        argv = argv[:i] + argv[i + 2:]
+    if not argv:
+        raise Fail("a command: see mpohost-agent's first lines (the project's notes)", "usage", "mpohost-agent")
+    c = argv[0]
+    if c == "redact":
+        return cmd_redact()
+    if c == "watch":
+        return cmd_watch(argv[1:])
+    REQ = {}
+    raw = ""
+    if c in NO_INPUT:
+        pass
+    elif not sys.stdin.isatty():
+        # a command with its request on stdin (the program sends it, then the end of input); an optional request
+        # is read only when something comes within a second, so a shell's open stdin never blocks the agent
+        import select
+        if c in INPUT or select.select([sys.stdin], [], [], 0.5)[0]:
+            raw = sys.stdin.read()
+    if raw:
+        if raw.strip():
+            try:
+                REQ = json.loads(raw)
+            except ValueError:
+                raise Fail("stdin is not JSON", "bad_json")
+        if not isinstance(REQ, dict):
+            raise Fail("stdin: one JSON object", "bad_json")
+    if isinstance(REQ.get("host"), int) and not isinstance(REQ.get("host"), bool):
+        if not 1 <= REQ["host"] <= P.MAX_HOSTS:
+            raise Fail("host 1 to %d" % P.MAX_HOSTS, "usage", "host")
+        HOST = REQ["host"]
+    table = {
+        "version": cmd_version, "sysinfo": lambda: dict({"ok": True}, **dict(sysinfo(), **SO.state())),
+        "server-get": cmd_server_get, "server-set": cmd_server_set, "server-reboot": cmd_server_reboot, "server-reboot-now": cmd_server_reboot_now,
+        "uninstall": cmd_uninstall, "mgo1": lambda: dict({"ok": True}, **SO.mgo1("look")), "mgo1-start": lambda: dict({"ok": True}, **SO.mgo1("start")),
+        "mgo1-stop": lambda: dict({"ok": True}, **SO.mgo1("stop")), "install-check": cmd_install_check,
+        "hosts": cmd_hosts, "status": cmd_status, "host-add": cmd_host_add, "host-remove": cmd_host_remove,
+        "host-start": lambda: cmd_host_service("start"), "host-stop": lambda: cmd_host_service("stop"),
+        "host-restart": lambda: cmd_host_service("restart"),
+        "account-get": cmd_account_get, "account-set": cmd_account_set,
+        "settings-get": cmd_settings_get, "settings-set": cmd_settings_set, "settings-table": cmd_settings_table,
+        "dolls-get": lambda: dolls_answer(need_host()), "dolls-set": cmd_dolls_set, "doll-set": cmd_doll_set,
+        "doll-add": cmd_doll_add, "doll-remove": cmd_doll_remove, "doll-order": cmd_doll_order, "unit-get": cmd_unit_get,
+        "unit-catalog": cmd_unit_catalog, "profile-check": cmd_profile_check,
+        "network-get": cmd_network_get, "network-set": cmd_network_set, "members-max": cmd_members_max,
+        "kick": cmd_kick, "host-order": cmd_host_order, "lists": lambda: cmd_lists("lists"), "list-add": lambda: cmd_lists("list-add"),
+        "list-remove": lambda: cmd_lists("list-remove"), "white-only": lambda: cmd_lists("white-only"),
+        "lists-auto": lambda: cmd_lists("lists-auto"),
+        "schedule-get": cmd_schedule_get, "schedule-set": cmd_schedule_set, "scheduled-restart": cmd_scheduled_restart,
+        "log": cmd_log, "logs": cmd_logs, "logs-get": cmd_logs_get, "events": cmd_events, "reports": cmd_reports,
+        "report": cmd_report, "support-bundle": cmd_support_bundle, "saves": cmd_saves, "saves-refresh": cmd_saves_refresh, "save-add": cmd_save_add,
+        "maps": cmd_maps, "maps-fetch": cmd_maps_fetch, "maps-work": cmd_maps_work, "maps-add": cmd_maps_add, "maps-source": cmd_maps_source,
+    }
+    if c not in table:
+        raise Fail("unknown command %s" % c, "unknown_cmd", c)
+    if c in WRITES:
+        with Lock(os.path.join(P.CONF, ".agent.lock")):
+            return table[c]()
+    return table[c]()
+
+
+if __name__ == "__main__":
+    try:
+        r = main(sys.argv[1:])
+        if r is not None:
+            out(r)
+    except Fail as e:
+        out(e.answer())
+        sys.exit(1)
+    except BrokenPipeError:
+        sys.exit(0)
+    except KeyboardInterrupt:
+        sys.exit(1)
+    except OSError as e:
+        if e.errno == errno.ENOSPC:
+            f = Fail("the server's disk is full: nothing can be saved", "disk_full")
+            out(f.answer())
+            sys.exit(1)
+        out(Fail(M.redact("%s: %s" % (type(e).__name__, e)), "internal", M.redact("%s: %s" % (type(e).__name__, e))).answer())
+        sys.exit(1)
+    except Exception as e:  # noqa: BLE001 - one line for the program, the log-in data masked
+        text = "%s: %s" % (type(e).__name__, e)
+        try:
+            text = M.redact(text)
+        except Exception:  # noqa: BLE001
+            pass
+        text = text.replace("\n", " ").replace("|", " ")[:300]
+        out(Fail(text, "internal", text).answer())
+        sys.exit(1)

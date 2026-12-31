@@ -1,0 +1,24 @@
+# never commit game data, generated code, builds or work files
+*.iso
+*.cso
+*.chd
+*.prx
+*.dat
+*.geom
+*.gcx*
+*.qar
+*.dar
+*.sep
+*.pmf
+work/
+build/
+!tools/build/
+build-*/
+out/
+*.o
+*.a
+*.exe
+*.dll
+*.so
+__pycache__/
+*.pyc

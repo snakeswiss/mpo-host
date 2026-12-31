@@ -1,0 +1,59 @@
+# the message LOG makes of a line of the server's logs <tab> the line (its time and level taken off), as mpohost-run, mpohost.sh and mpodoll-manager write it; "" a technical line, "-" known and left out
+@lg_start|MPO+ ULUS10290, UDP 5730, DEATHMATCH	mpohost: host 1, plus ULUS10290, UDP 5730 (instance 1), unranked (VR) room, DEATHMATCH, CUSTOMIZE preset; program mpo-host; version build 1.00 dev 9c6fa8f 16012691edcb
+@lg_start|MPO ULUS10202, UDP 5731, TEAM DEATHMATCH	mpohost: host 2, mpo ULUS10202, UDP 5731 (instance 2), ranked (REAL COMBAT) room, TEAM DEATHMATCH, RUSH preset; program mpo-host; version build 1.00
+@ev_room_unranked|MPO HOST	mpohost: host 1: room "MPO HOST" on the lobby (unranked)
+@ev_room_ranked|EU DM 1	mpohost: host 1: room "EU DM 1" on the lobby (ranked, Real Combat)
+@lg_settings_ok	mpohost: host 1: the room has the game file's settings (name, maximum, flags, rotation)
+@lg_stop	mpohost: stopped (its service was stopped)
+@st_waiting|60	mpohost: 3 starts in a row ended early: the next one in 60 s
+@ev_login_again|C0FFEE01	mpohost: host 1: SaveMGO refused the log-in of its account (c0ffee01: a wrong account or password, or trouble at SaveMGO), 1 in a row: tried again
+@ev_login_stopped|C0FFEE02	mpohost: host 1: SaveMGO refused the log-in of its account (c0ffee02: the account or this server's address is banned), 2 in a row: the host waits for its owner
+@lg_port_open|5730	mpohost: host 1: UDP 5730 is open: players can reach it
+@st_port_unknown|5730	mpohost: host 1: UDP 5730 could not be tested (the STUN server gave no usable answer)
+@ev_port_used|5730	mpohost: host 1: UDP 5730 is in use by another program: no room; tried again later
+@lg_port_owner|5730|other-game	mpohost: host 1: UDP 5730 belongs to another program on this server: other-game (process 812)
+@ev_port_closed|5730	mpohost: host 1: players cannot reach UDP 5730 (closed; nothing arrived at this server: the provider's firewall): no room; the host waits for its owner
+@st_no_account	mpohost: host 1 has no SaveMGO account (HOST_ACCOUNT_ID, HOST_ACCOUNT_PASSWORD in /etc/mpohost/bot1.env)
+@st_no_disc	mpohost: host 1 has no disc (HOST_DISC in /etc/mpohost/bot1.env)
+@ev_host_left|2	mpohost: host 1: the host bot ended its room in 4.2 s (2 real player(s) in it)
+@ev_host_forced|1	mpohost: host 1: forced leave: the host bot was told to leave its room and it is still there 15 s later: its game is stopped (1 real player(s) lose the host's connection)
+@ev_kick|A PLAYER	mpohost: host 1: kick A PLAYER: done
+@ev_kick_result|A PLAYER|@evk_voted_down	mpohost: host 1: kick A PLAYER: voted_down (one vote against)
+@lg_room_lost	mpohost: its room was lost (none for 30 s); a new room
+-	mpohost: host 1: its room was lost (none for 30 s)
+@lg_no_room	mpohost: no room of its own in time (the log-in or the lobby); it starts again
+@lg_again	mpohost: the game instance failed; it starts again
+-	mpohost: host 1: the game instance's runtime ended with 5
+@lg_new_room	mpohost: the room ended (a restart was asked); a new room
+@lg_waits_owner	mpohost: the host waits for the owner (above): correct it, then start the host again
+-	mpohost: SaveMGO refused the log-in (above); it tries again
+@dw_not_hosting	bot 1: dolls waiting: bot 1 has no room yet
+@dw_host_stopped	bot 1: dolls waiting: bot 1 is stopped
+@dw_no_player	bot 1: dolls waiting: bot 1: no real player in the room (dolls never play a round alone)
+@dw_seats	bot 1: dolls waiting: bot 1: 3 seat(s), 1 real player(s), 2 kept free: room for 0 of 1 dolls
+@dw_server_full	bot 1: dolls waiting: bot 1: the server runs 8 members, it may run 8 (2 cores, 4 members a core)
+@pace_slow|91	bot 1: doll2 runs at 91 % of real time: the server cannot keep up with 10 members; take 2 of the dolls out
+@pace_ok	bot 1: the room keeps real time again
+@ev_doll_join|SAVEMGO_BOT_1	bot 1: doll SAVEMGO_BOT_1 (slot 1, doll 1, UDP 5824) starts: level AUTO 1-10 from 5, team auto
+-	bot 1: doll SAVEMGO_BOT_1 (slot 1) leaves: seat (END BATTLE first; its game ended once it is out of the room, in 20 s at most)
+@ev_doll_leave|SAVEMGO_BOT_1|@evw_seat	bot 1: doll SAVEMGO_BOT_1 stopped (seat)
+@ev_doll_leave|MY DOLL|@evw_forced|@evw_alone	bot 1: doll MY DOLL stopped (alone_forced)
+@ev_doll_leave|SAVEMGO_BOT_2|@evw_room_gone	bot 1: doll SAVEMGO_BOT_2 ended by itself (room_gone)
+@ev_rename|SAVEMGO_BOT_2|RAVEN	bot 1: doll SAVEMGO_BOT_2 is now called RAVEN: it leaves and comes back under its new name
+@ev_doll_join|SAVEMGO_BOT_3	mpodoll: doll 3 (host 1 slot 3) "SAVEMGO_BOT_3", UDP 5826 (instance 13), level 5 AUTO 1-10, team auto, unit of the server's save, join.json
+@ev_doll_leave|SAVEMGO_BOT_3|@evw_out_of_soldiers	mpodoll: doll 3 "SAVEMGO_BOT_3" is out of soldiers: it left the room; back after the battle with its unit restored
+@ev_doll_leave|DOLL 3|@evw_crash	mpodoll: doll 3: its game crashed (1 in a row): signal 11
+	game: 2026-12-21T20:52:39Z host1 instance: keyboard account id: 7 chars (emulated 169.19 s)
+	gate: 2026-12-21 20:51:47 mpo-dollgate[bot 1]: DOLL_1 in the doll lobby (DOLLS)
+	proxy: OSError: [Errno 98] error while attempting to bind on address ('127.0.61.9', 5731): [errno 98] address already in use
+@st_maps_load|31	mpohost: downloading the custom maps from SaveMGO, about 31 MB
+@st_maps_here|30.6	mpohost: the custom maps are here: 30.6 MB loaded
+@w_maps_late	mpohost: the custom maps are not all here yet: the rest comes later
+@w_maps_late	mpohost: the custom maps are not all here yet: another host is loading them
+@w_maps_refused	mpohost: SaveMGO does not give us the custom maps (HTTP 403): nobody asks it again until you press the button
+@w_maps_unreachable	mpohost: the custom maps' server cannot be reached (timed out): the maps already here are played
+@st_map_made|AIRPORT	mpohost: a new version of AIRPORT: the dolls' way through it was made here in 5 s
+@w_map_nomesh|AIRPORT	mpohost: a new version of AIRPORT: its way for the dolls could not be made (more than 60 s)
+@w_map_out|CITY UNDER SIEGE|@mo_not_listed	mpohost: CITY UNDER SIEGE is left out of this room's rotation: SaveMGO does not have it
+@st_no_map	mpohost: host 1: none of the rotation's maps can be played yet: no room is made
+@w_map_out|AIRPORT|@mo_no_mesh	mpohost: AIRPORT is left out of this room's rotation: the dolls have no way through this version of it

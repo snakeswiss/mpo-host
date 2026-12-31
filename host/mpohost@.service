@@ -1,0 +1,37 @@
+[Unit]
+Description=MPO Host: host bot %i (its room on the lobby, its doll gate and lobby proxy)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=mpohost
+Group=mpohost
+Environment=BOT=%i HOME_DIR=/opt/mpohost STATE_DIR=/var/lib/mpohost/bot%i
+EnvironmentFile=-/etc/mpohost/server.env
+EnvironmentFile=/etc/mpohost/bot%i.env
+# after starts that ended early mpohost.sh writes when the next one may come (.next_start, 600 s ahead at most): the
+# wait is here, the service "activating" meanwhile; a stop ends it at once
+ExecStartPre=-/bin/sh -c 'f=$$STATE_DIR/.next_start; t=$$(cat "$$f" 2>/dev/null); rm -f "$$f"; case "$$t" in ""|*[!0-9]*) exit 0 ;; esac; w=$$((t - $$(date +%%s))); if [ "$$w" -gt 0 ] && [ "$$w" -le 600 ]; then sleep "$$w"; fi; exit 0'
+# can players reach the host's UDP port? Asked as root, which alone sees whether the server's own firewall closes it
+ExecStartPre=-+/usr/bin/env python3 /opt/mpohost/mpohost-run port %i
+TimeoutStartSec=700
+ExecStart=/opt/mpohost/mpohost.sh
+# the hosts' games before the dolls' when the processor is short, and the last the kernel ends when memory is short
+Slice=mpohost.slice
+Nice=-2
+OOMScoreAdjust=-500
+# a stop is told to mpohost.sh alone, which stops its parts in order: the host bot leaves its room first when real
+# players are in it (HOST_LEAVE_TIMEOUT_S), then the game, the lobby proxy, the doll gate; what is left is killed
+KillMode=mixed
+TimeoutStopSec=60
+# the room ends (lost, a restart, a stalled battle ended): a new one 5 s later
+Restart=always
+RestartSec=5
+# 8: a room password that cannot be set, or a port nobody can reach: only the owner can help, and then starts it
+RestartPreventExitStatus=8
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target
