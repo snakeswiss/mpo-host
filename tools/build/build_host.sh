@@ -218,10 +218,12 @@ todo=""
 for id in $IDS; do [ -f "$M/work/recomp/$id/analysis.pkl" ] || todo="$todo $id"; done
 if [ -n "$todo" ]; then
 	# shellcheck disable=SC2086
-	(cd "$M/tools/recomp" && heavy sh decrypt/build.sh $todo) >> "$LOG" 2>&1 || fail "decrypting the modules failed (see $LOG)"
+	(cd "$M/tools/recomp" && heavy sh decrypt/build.sh $todo) >> "$LOG" 2>&1 || fail "decrypting the disc's programs failed: $(tail -1 "$LOG" | cut -c1-160) (see $LOG)"
 	n=0
 	for id in $todo; do
-		(cd "$M/tools/recomp" && heavy python3 analyze.py "$id" --quiet) >> "$LOG" 2>&1 || fail "$id: analysis failed (see $LOG)"
+		rc=0; (cd "$M/tools/recomp" && heavy python3 analyze.py "$id" --quiet) >> "$LOG" 2>&1 || rc=$?
+		[ $rc != 137 ] || fail "$id: analysis stopped, not enough memory (it needs about 500 MB free)"
+		[ $rc = 0 ] || fail "$id: analysis failed: $(tail -1 "$LOG" | cut -c1-160) (see $LOG)"
 		n=$((n + 1)); pct $(( 35 + 15 * n / $(echo $todo | wc -w) ))
 	done
 fi

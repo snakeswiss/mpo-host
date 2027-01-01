@@ -6,7 +6,7 @@ MPO Host keeps a game of METAL GEAR SOLID: PORTABLE OPS (MPO) or PORTABLE OPS PL
 from a Linux server you rent. Bots, the **dolls**, fill the empty seats and play by the same rules as real players. A
 desktop program sets it all up: fill in one page, press GO.
 
-**Download:** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz) (build 1.00 beta 3r, 31 December 2026; [all versions](https://github.com/snakeswiss/mpo-host/releases)). With it, your own disc and a rented server you can open your own rooms with dolls.
+**Download:** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz) (build 1.00 beta 3s, 1 January 2027; [all versions](https://github.com/snakeswiss/mpo-host/releases)). With it, your own disc and a rented server you can open your own rooms with dolls.
 
 ![A doll hunts, aims and takes a headshot on WESTERN WILDERNESS](docs/img/play/headshot.gif)
 

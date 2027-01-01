@@ -241,7 +241,7 @@ fi
 if [ ! -s "$OPT/private/mpo_cipher_table.inc" ] || [ ! -s "$OPT/private/mpo_lobby_keys" ]; then
     install -d -m 0750 "$OPT/private"
     for d in "$VAR"/discs/*.iso; do
-        [ -f "$d" ] && (cd "$OPT/py" && python3 -B -m hostnet.run lobbykeys --disc "$d" --out "$OPT/private") >>"$LOG/build.log" 2>&1 && break
+        [ -f "$d" ] && (cd "$OPT/py" && python3 -B -m hostnet.run lobbykeys --disc "$d" --out "$OPT/private" --programs "$OPT/build/mpo/games/fs") >>"$LOG/build.log" 2>&1 && break
     done
     for f in mpo_cipher_table.inc mpo_lobby_keys; do [ -f "$OPT/private/$f" ] && chmod 0640 "$OPT/private/$f"; done
     [ -z "$ROOT" ] && chgrp -R mpohost "$OPT/private"
