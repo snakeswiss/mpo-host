@@ -63,7 +63,9 @@ void App::QuickGo() {
         qs_.fresh = last.fresh;
         qs_.restart = last.restart;
         qs_.sent = last.sent;
+        qs_.save = last.save;
         if (qs_.sent != QuickTyped()) from = QS_HOST;
+        else if (from > QS_SAVE && qs_.save != save_[qsGame_] && plat::IsDir(save_[qsGame_])) from = QS_SAVE;
         else if (from == QS_ONLINE) {                     // (it stopped since: started again)
             from = QS_START;
             for (const auto& h : Status().hosts) if (h.id == qs_.hostId && h.state != "offline") from = QS_ONLINE;
@@ -168,7 +170,7 @@ void App::QuickStep(int step) {
     }
     case QS_SAVE: {
         // the host plays its disc's template, made from a save of the owner's own game (the agent's save-add, the project's notes
-        // 4.2): kept when the server already holds one for that disc, else the save folder given above is sent
+        // 4.2): the save folder given above, unless the install of this setup sent it; with none given, the one the server holds
         QuickAskHost([this, alive, step](bool listed, const QuickHost& h, const std::string& why) {
             if (!alive()) return;
             if (!listed) { QuickFail(step, why, "qh_retry"); return; }
@@ -179,9 +181,8 @@ void App::QuickStep(int step) {
             server_->Call("saves", Json::Object(), [this, alive, step, disc, bad](bool ok, const Json& r, const std::string& err) {
                 if (!alive()) return;
                 if (!ok) { QuickFail(step, err, "qh_retry"); return; }
-                // (`old`: made ready by an older version and not again since: the owner's folder, when he gives it, takes its place)
                 for (const Json& s : r["saves"].a)
-                    if (!disc.empty() && s["disc"].Text() == disc && !((s["old"].Truthy() || bad) && plat::IsDir(save_[qsGame_]))) { QuickDone(step, "@qs_save_kept|" + disc); return; }
+                    if (!disc.empty() && s["disc"].Text() == disc && (!plat::IsDir(save_[qsGame_]) || (qs_.save == save_[qsGame_] && !bad && !s["old"].Truthy()))) { QuickDone(step, "@qs_save_kept|" + disc); return; }
                 if (!plat::IsDir(save_[qsGame_])) { QuickFail(step, "@qs_save_none|" + (disc.empty() ? std::string("?") : disc), "qh_save"); return; }
                 std::string d = disc, zip, why;
                 if (!ZipSave(save_[qsGame_], d, zip, why)) { QuickFail(step, why, "qh_save"); return; }
@@ -192,7 +193,7 @@ void App::QuickStep(int step) {
                     if (!alive()) return;
                     if (!ok2) QuickFail(step, err2, err2 == "@e_build_missing" ? "qh_build" : "qh_save");
                     else if (const Json& w = r2["warnings"]; w.kind == Json::Arr && !w.a.empty()) QuickDone(step, w.a[0].Text());
-                    else QuickDone(step, "@qs_save_added|" + (r2["save"]["disc"].Text().empty() ? d : r2["save"]["disc"].Text()));
+                    else { qs_.save = save_[qsGame_]; if (!qs_.fresh) qs_.restart = true; QuickDone(step, "@qs_save_added|" + (r2["save"]["disc"].Text().empty() ? d : r2["save"]["disc"].Text())); }
                 });
             });
         });
@@ -341,7 +342,7 @@ void App::QuickTick() {
             StartInstall(there);
         } else if (ip.done && !ip.running) {
             // installed: on once the server's agent answers (the watch looks again at once, within a second)
-            if (ip.ok) { if (!Status().agent.empty()) QuickDone(QS_INSTALL, "@qs_install_done"); }
+            if (ip.ok) { if (!Status().agent.empty()) { qs_.save = cfg.save[qsGame_]; QuickDone(QS_INSTALL, "@qs_install_done"); } }
             else if (!ip.ask.empty() && qs_.mgo1 != 3) {
                 // MGO1 Host runs there: stopped on yes, and the installation begins again; on no nothing is changed
                 if (qs_.mgo1 == 0) {
@@ -376,6 +377,7 @@ void App::QuickTick() {
                 // a closed UDP port, or a team that the room's settings refuse (the server's checks before a start): no room will come, so the
                 // owner is told at once
                 if (h.state == "offline" && age > 5 && SaveRefused(h.reason)) { QuickFail(QS_ONLINE, h.reason, "qh_save"); qs_.resumeAt = QS_SAVE; return; }
+                if (h.reason.rfind("@st_stuck", 0) == 0) { QuickFail(QS_ONLINE, h.reason, "qh_save"); qs_.resumeAt = QS_SAVE; return; }
                 if (h.state == "offline" && age > 5 && h.reason.rfind("@st_port_", 0) == 0) { QuickFail(QS_ONLINE, h.reason, "qh_retry"); return; }
             }
         if (age > (quickIn_.onlineWait > 0 ? quickIn_.onlineWait : 600)) QuickFail(QS_ONLINE, "@qs_not_online", "qh_log");   // (a start takes about a minute, more when the lobby answers slowly)

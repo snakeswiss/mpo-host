@@ -13,6 +13,7 @@ The saves, from the owner's own data (the project's notes):
     doll's start whenever its unit or the template changed: /var/lib/mpohost/doll<n>/template, with unit.written.json.
 The writer needs the project's save code (MPO_PC_SRC: the host program's source the server's build used, /opt/mpohost/build/mpo, with
 its ext/ppsspp: the console constants are read there) and tools/units' record and save code (records, mposave, compiled)."""
+import glob
 import hashlib
 import importlib
 import importlib.machinery
@@ -411,8 +412,26 @@ def template_folder(disc):
 # 3: team ALPHA of an MPO save is recruits too, armed, and the characters left in each team are told (22/12); 4: no recruits waiting in
 # an MPO+ template: a full unit with some waiting stopped the game in the base menu (22/12); 5: the UDP port 5730 in an MPO EU template,
 # whose game takes its port from the save, 65535 in most (22/12); 6: no S3 in the skill of a weapon in team ALPHA of an MPO+ template, for
-# which the game raises the damage with every kill of the round (22/12)
-TEMPLATE_RULES = 6
+# which the game raises the damage with every kill of the round (22/12); 7: a soldier keeps the weapon that belongs to him (01/01/2027)
+TEMPLATE_RULES = 7
+
+
+def saves_for_report():
+    """[(name, bytes)] of the hosts' saves for a problem report: only MPO+ ones whose online accounts are empty."""
+    out = []
+    for d in sorted(glob.glob(os.path.join(saves_dir(), "*", "PSP", "SAVEDATA", "*001"))):
+        try:
+            ms, pp = mpo_src()
+            codec, cv, _ = _units_module("savecodec").load(ms, pp)
+            s = codec.Save(d)
+            if s.game != "MPO+" or not cv.accounts_empty(s.plain):
+                continue
+            for f in ("00000000.000", "PARAM.SFO"):
+                with open(os.path.join(d, f), "rb") as fh:
+                    out.append((os.path.basename(d) + "/" + f, fh.read(1 << 20)))
+        except Exception:       # noqa: BLE001 (the report goes without it)
+            continue
+    return out
 
 
 def template_old(disc):

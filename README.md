@@ -6,7 +6,7 @@ MPO Host keeps a game of METAL GEAR SOLID: PORTABLE OPS (MPO) or PORTABLE OPS PL
 from a Linux server you rent. Bots, the **dolls**, fill the empty seats and play by the same rules as real players. A
 desktop program sets it all up: fill in one page, press GO.
 
-**Download:** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz) (build 1.00 beta 3s, 1 January 2027; [all versions](https://github.com/snakeswiss/mpo-host/releases)). With it, your own disc and a rented server you can open your own rooms with dolls.
+**Download:** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz) (build 1.00 beta 3t, 1 January 2027; [all versions](https://github.com/snakeswiss/mpo-host/releases)). With it, your own disc and a rented server you can open your own rooms with dolls.
 
 ![A doll hunts, aims and takes a headshot on WESTERN WILDERNESS](docs/img/play/headshot.gif)
 
@@ -150,7 +150,7 @@ To stop paying, delete the server at your provider: a rented server is paid for 
 - **You do not see the room:** you must play the same game. An MPO+ room does not show in MPO.
 - **The room list shows C.BASE:** that is how it shows each of the game's own maps, on every host. The round is played on the
   map you chose.
-- Anything else: page LOG, **SAVE A PROBLEM REPORT**. Accounts, passwords, addresses and players' names are hidden in it.
+- Anything else: page LOG, **SAVE A PROBLEM REPORT**. Accounts, passwords, addresses and players' names are hidden in it. It holds the host's copy of the save, without its online accounts.
 
 The whole guide, from renting a server to playing, comes with the program: [`README.txt`](panel/guide/README.txt).
 

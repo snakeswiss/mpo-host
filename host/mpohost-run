@@ -569,6 +569,18 @@ def differing_rows(h, px, plan):
     return [k for k in rows if k not in (plan.get("not_menu") or [])]
 
 
+STILL_S = 60              # a game whose own clock does not move for so long stands still (its save, mostly)
+
+
+def still(h, seen):
+    """Seconds since the game's clock last moved. seen: [clock, when], kept by the caller."""
+    st = read_json(os.path.join(P.host_inst(h), "status.json"), {}) or {}
+    now, emu = time.monotonic(), st.get("emu_us")
+    if not emu or st.get("state") != "running" or emu != seen[0]:
+        seen[:] = [emu, now]
+    return now - seen[1]
+
+
 def check_room(R, h, px, plan):
     """The room the game made against the game file. The lobby keeps each host's last Create Game settings, and CREATE
     GAME opens on what the lobby answers: the proxy puts the game file there at every start (run/settings.json), so a
@@ -856,7 +868,7 @@ MAPS_EMPTY_S = 20        # nobody in the room for so long, and the maps it had t
 
 def watch_host(R, h, host, proxy, srv, plan):
     t0 = time.monotonic()
-    kicks = KickTale(h)
+    kicks, stand = KickTale(h), [None, t0]
     seen, lost_at, checked = False, None, False
     maps_ready, empty_at = os.path.join(P.bot_run(h), "maps_ready"), None
     # the brain itself gives up on the way after 20 minutes at most, sooner when nothing helps (lobbyway.py LIMIT): this is the net
@@ -934,6 +946,10 @@ def watch_host(R, h, host, proxy, srv, plan):
             if time.monotonic() - lost_at > 30:
                 R.say("mpohost: host %d: its room was lost (none for 30 s)" % h, "W")
                 return 2
+        elif still(h, stand) > STILL_S:
+            R.say("mpohost: host %d: the game has stood still for %d s before its room (the host's save?): it starts again" % (h, STILL_S), "W")
+            why("st_stuck")
+            return 3
         elif time.monotonic() - t0 > watch_s:
             R.say("mpohost: host %d: no room of its own %d minutes after the start" % (h, watch_s // 60), "W")
             return 3

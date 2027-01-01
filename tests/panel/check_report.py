@@ -102,7 +102,7 @@ def main():
     for what, rx in FORMS:
         hits = found(files, rx)
         check(not hits, "%s in the report: %s" % (what, ", ".join(hits)))
-    check(not [n for n in files if BAD_NAMES.search(n)], "a file that has no place in a report")
+    check(not [n for n in files if BAD_NAMES.search(n) and not n.startswith("MPO Host report/server/save/")], "a file that has no place in a report")
     print("check_report: %d checks, %d failed" % (checks, fails))
     return 1 if fails else 0
 

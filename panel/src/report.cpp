@@ -232,7 +232,8 @@ const char* const kAbout =
     "========================\n\n"
     "program/   this program's version, its system, its own log\n"
     "server/    what the server keeps, the last days: the logs of the host, of the dolls and of their manager, the room's\n"
-    "           settings, the dolls' names and levels, the reports of games that ended badly, the versions\n\n"
+    "           settings, the dolls' names and levels, the reports of games that ended badly, the versions, and the\n"
+    "           host's copy of the save (its soldiers; its online accounts are emptied)\n\n"
     "Hidden before this file was written, then searched for in the finished file:\n"
     "  ***                 an account id, a password, an e-mail address, the server's address, the name of a user or a PC\n"
     "  PLAYER, PLAYER-<n>  a player's name          ID-<n>  a player's SaveMGO number (the same number, the same ID)\n"
@@ -397,6 +398,8 @@ static bool Make(const FileList& own, const std::string& server, const Private& 
     FileList out{{"MPO Host report/about.txt", kAbout}};
     std::string leftOut;
     for (const auto& [path, text] : in) {
+        // (the host's save, its online accounts emptied on the server: as it is)
+        if (path.rfind("server/save/", 0) == 0 && path.find("..") == std::string::npos && text.size() < 1000000) { out.push_back({"MPO Host report/" + path, text}); continue; }
         if (path.find("..") != std::string::npos || Refused(path, text)) { leftOut += "  " + path + "\n"; continue; }
         out.push_back({"MPO Host report/" + (mask ? r.Clean(path) : path), mask ? r.Clean(text) : text});
     }
@@ -407,7 +410,7 @@ static bool Make(const FileList& own, const std::string& server, const Private& 
     if (!UnzipFiles(z, back) || back.size() != out.size()) { why = "@e_rz_zip"; return false; }
     if (mask)
         for (const auto& [path, text] : back) {
-            if (path == out[0].first) continue;               // (our own words above)
+            if (path == out[0].first || path.rfind("MPO Host report/server/save/", 0) == 0) continue;     // (our own words above, the save)
             const std::string kind = r.Left(path + "\n" + text);
             if (!kind.empty()) { why = "@e_rz_private|" + kind; return false; }
         }

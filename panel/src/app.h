@@ -45,6 +45,7 @@ struct QuickRun {
     bool away = false;                 // all is installed, SaveMGO (or the port's test server) does not answer: the host tries by itself
     int mgo1 = 0;                      // MGO1 Host runs on the server: 1 the owner is asked, 2 yes, 3 no
     int update = 0;                    // the server's program is another one: 1 asked for (the server who is in its rooms, then the owner), 2 yes, 3 no
+    std::string save;                  // the save folder the server was given last
     std::string sent;                  // the account and password lock the server was given last (memory only)
 };
 

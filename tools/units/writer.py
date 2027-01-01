@@ -748,7 +748,8 @@ def plus_rewrite(plain, cv, region, records, members, plausible, rng):
 
 def _arm(plain, offsets, game, rng):
     """The host bot plays the template's team ALPHA: a recruit there who carries no weapon gets a loadout of level 5 (soldiers of a
-    barracks mostly carry none). Returns how many."""
+    barracks mostly carry none). A weapon that belongs to him stays: the game stops for good at a soldier without his own.
+    Returns how many."""
     n, last = 0, R.MPO_WEAPON_IDS if game == "mpo" else R.PLUS_WEAPON_IDS
     scale = R.GRADES_MPO if game == "mpo" else R.GRADES_PLUS
     for r in offsets:
@@ -756,7 +757,8 @@ def _arm(plain, offsets, game, rng):
         if any(0 < w < last and w not in R.RESERVED for w in old):
             continue
         have = {"grades": {k: scale[min(g, len(scale) - 1)] for k, g in zip(R.SKILLS, plain[r + 0x40:r + 0x4B])}}
-        new = (L.draw(have, 5, game, rng) + [w for w in old if w & R.EMPTY_FLAG])[:4]          # his items stay
+        own = [w for w in old if w in R.RESERVED]
+        new = (own + L.draw(have, 5, game, rng) + [w for w in old if w & R.EMPTY_FLAG])[:4]    # his items stay
         struct.pack_into("<4H", plain, r + 0x4C, *(new + [0] * (4 - len(new))))
         if game == "mpoplus":
             rec = bytearray(plain[r:r + 0xE4])
@@ -764,6 +766,38 @@ def _arm(plain, offsets, game, rng):
             plain[r:r + 0xE4] = rec
         n += 1
     return n
+
+
+def _own_weapons(plain, cv, region):
+    """Gives his own weapon back to a soldier who must carry it (a host's save made before 01/01/2027 may lack one). Returns how many."""
+    n = 0
+    for i in range(cv.REC_COUNT):
+        r = cv.rec_off(i)
+        need = R.own_weapon(plain[r:r + 0xE4], region) if cv.record_state(plain, i) == "used" else None
+        eq = list(struct.unpack_from("<4H", plain, r + 0x4C))
+        if need is None or need in eq:
+            continue
+        struct.pack_into("<4H", plain, r + 0x4C, *([need] + [w for w in eq if w] + [0] * 4)[:4])
+        rec = bytearray(plain[r:r + 0xE4])
+        R.set_hash(rec)
+        plain[r:r + 0xE4] = rec
+        n += 1
+    return n
+
+
+def _barracks_places(plain, cv):
+    """A soldier of the barracks whom the game has given no place yet (-1) gets the next free one. First copy only."""
+    rows = [cv.rec_off(i) for i in range(cv.REC_COUNT) if cv.record_state(plain, i) == "used" and R.u16(plain, cv.rec_off(i) + 0x56) == 0]
+    taken = {R.u16(plain, r + 0x58) for r in rows} - {0xFFFF}
+    free = (k for k in range(0xFFFF) if k not in taken)
+    for r in sorted((r for r in rows if R.u16(plain, r + 0x58) == 0xFFFF), key=lambda r: R.u16(plain, r + 0x5A)):
+        struct.pack_into("<H", plain, r + 0x58, next(free))
+
+
+def _sound(plain, cv, region):
+    """{soldier's id: why the game would refuse his record, or None}"""
+    return {R.u32(plain, cv.rec_off(i)): R.check_plus(plain[cv.rec_off(i):cv.rec_off(i) + 0xE4], region)
+            for i in range(cv.REC_COUNT) if cv.record_state(plain, i) == "used"}
 
 
 def _no_bonus(plain, offsets):
@@ -797,12 +831,16 @@ def template_plus_plain(plain, codec, cv, player_name="BOT HOST", fill_team=0, r
     {option: [owner's, bot's]}."""
     if len(plain) != codec.MPOP_SIZE:
         raise Refused("not an MPO+ game save")
+    _barracks_places(plain, cv)
     bad = plus_units_check(plain, cv)
     if bad:
         raise Refused("the save's unit bookkeeping disagrees with its records (an edited save?): %s"
                       % "; ".join(bad))
     moved, added, was, exchanged = [], [], None, []
+    before = _sound(plain, cv, region) if region is not None else {}
     dropped = plus_drop_over(plain, cv)
+    if region is not None:
+        _own_weapons(plain, cv, region)
     rng = random.Random("template/%s" % seed)
     if fill_team is not None:
         try:
@@ -827,6 +865,10 @@ def template_plus_plain(plain, codec, cv, player_name="BOT HOST", fill_team=0, r
             replaced += unsafe
     armed = _arm(plain, [cv.rec_off(i) for i in plus_teams(plain, cv).get(0, [])], "mpoplus", rng)
     lowered = _no_bonus(plain, [cv.rec_off(i) for i in plus_teams(plain, cv).get(0, [])])
+    # no soldier whom the game took before may be one that it stops at now
+    spoilt = {k: why for k, why in (_sound(plain, cv, region) if region is not None else {}).items() if why and not before.get(k)}
+    if spoilt:
+        raise Refused("a soldier would fail the game's check: %s" % ", ".join("0x%X %s" % x for x in sorted(spoilt.items())[:3]))
     for base in (0, codec.MIRROR):
         seg = bytearray(plain[base:base + 0x188F8])
         cv.wipe_accounts(seg)

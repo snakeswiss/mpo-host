@@ -4,7 +4,7 @@
 
 MPO Host は、METAL GEAR SOLID PORTABLE OPS（以下 MPO）と PORTABLE OPS PLUS（以下 MPO+）のゲームを、あなたが借りた Linux サーバーから SaveMGO 上で24時間ホストし続けるためのものです。空いた席はボット（**ドール**）が埋め、本物のプレイヤーと同じルールでプレイします。デスクトップ用のプログラムがすべてをセットアップします。1ページ入力して GO を押すだけです。
 
-**ダウンロード：** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz)（build 1.00 beta 3s、2027年1月1日）。これと自分のディスク、借りたサーバーがあれば、ドールのいる自分のルームを立てられます。
+**ダウンロード：** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz)（build 1.00 beta 3t、2027年1月1日）。これと自分のディスク、借りたサーバーがあれば、ドールのいる自分のルームを立てられます。
 
 ![WESTERN WILDERNESS で敵を探し、狙い、ヘッドショットを決めるドール](docs/img/play/headshot.gif)
 

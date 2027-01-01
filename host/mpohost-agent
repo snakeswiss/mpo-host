@@ -306,6 +306,9 @@ def host_state(h, active=None, px=None):
         doing = (read_json(os.path.join(P.bot_run(h), "doing.json"), {}) or {}).get("say")
         if doing:
             return "starting", doing                      # SaveMGO's maps are loading, before the game starts
+        end = read_json(os.path.join(P.bot_state(h), "last_end.json"), {}) or {}
+        if str(end.get("reason") or "").startswith("@st_stuck"):
+            return "starting", "@st_stuck"                # the try before this one stood still
         pc = read_json(os.path.join(P.bot_state(h), "port.json"), {}) or {}
         return "starting", "@st_port_unknown|%s" % pc.get("port") if pc.get("verdict") == "unknown" else ""
     e = read_env(P.bot_env(h))
@@ -339,7 +342,10 @@ def room_locked(h, px):
 def fresh_start(h):
     """The owner starts a host or changed its settings: no pause left from earlier ends, its room looked at afresh, and a
     port that was closed asked again (he may just have opened it)."""
-    for f in (".next_start", "settings_wrong.json", "login_refused.json"):
+    gone = [".next_start", "settings_wrong.json", "login_refused.json"]
+    if str((read_json(os.path.join(P.bot_state(h), "last_end.json"), {}) or {}).get("reason") or "").startswith("@st_stuck"):
+        gone.append("last_end.json")
+    for f in gone:
         try:
             os.unlink(os.path.join(P.bot_state(h), f))
         except OSError:
@@ -1383,7 +1389,7 @@ def cmd_status():
     cur = px.get("current") if isinstance(px.get("current"), int) else 0
     rule_now, mp = (rot[cur] if 0 <= cur < len(rot) else (-1, -1)) if px.get("created") else (-1, -1)
     res.update({
-        "state": state, "reason": reason, "start": way_of(hst) if state == "starting" else {}, "locked": room_locked(h, px), "room": px.get("room_name") or "", "lobby": next(
+        "state": state, "reason": reason, "start": way_of(hst) if state == "starting" and active and not reason.startswith("@st_stuck") else {}, "locked": room_locked(h, px), "room": px.get("room_name") or "", "lobby": next(
             (x["name"] for x in px.get("lobbies", []) if x.get("kind") == "game"), ""),
         "game": game, "disc": disc, "rule": rule_now, "map": mp, "rotation_index": cur,
         "round": 0, "rounds": 0, "time_left_s": room.get("secs_left", -1) if room else -1,
@@ -1562,7 +1568,7 @@ def cmd_support_bundle():
     """A problem report for the owner to send (A21): the program's versions, the server, every host's settings,
     dolls, lists, state and events, what the bots decided, the last days' logs and problem reports, the install's logs; masked: account ids
     and passwords, room passwords, real players' names and numbers (PLAYER-<k>), public IPv4 addresses, MACs, persons'
-    folders; the finished files are searched once more. No save, no disc, no key."""
+    folders; the finished files are searched once more. With it each disc's host save, its online accounts emptied. No disc, no key."""
     import io
     import tarfile
     days = REQ.get("days", 2)
@@ -1621,6 +1627,9 @@ def cmd_support_bundle():
         for name, now, prev in who:
             for part, d in (("", now), ("_before", prev)):
                 add("state/%s/decisions%s.jsonl" % (name, part), tail_text(os.path.join(d, "decisions.jsonl"), limit=1 << 20))
+        # the game's own log: the one that runs and the one before
+        for name, d in (("game.log", P.host_inst(h)), ("game_before.log", os.path.join(P.bot_run(h) + ".prev", os.path.basename(P.host_inst(h))))):
+            add("state/bot%d/%s" % (h, name), tail_text(os.path.join(d, "logs", "instance.out")))
     add("state/manager.json", read_text(os.path.join(P.STATE, "manager.json")))
     for src in L.sources():
         for day in L.days(src)[-days:]:
@@ -1644,6 +1653,10 @@ def cmd_support_bundle():
         for name in sorted(files):
             data = files[name].encode("utf-8", "replace")
             ti = tarfile.TarInfo("mpohost_report/" + name)
+            ti.size, ti.mtime, ti.mode = len(data), int(time.time()), 0o600
+            tar.addfile(ti, io.BytesIO(data))
+        for name, data in UN.saves_for_report():
+            ti = tarfile.TarInfo("mpohost_report/save/" + name)
             ti.size, ti.mtime, ti.mode = len(data), int(time.time()), 0o600
             tar.addfile(ti, io.BytesIO(data))
     raw = buf.getvalue()
