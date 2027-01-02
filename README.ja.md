@@ -4,7 +4,7 @@
 
 MPO Host は、METAL GEAR SOLID PORTABLE OPS（以下 MPO）と PORTABLE OPS PLUS（以下 MPO+）のゲームを、あなたが借りた Linux サーバーから SaveMGO 上で24時間ホストし続けるためのものです。空いた席はボット（**ドール**）が埋め、本物のプレイヤーと同じルールでプレイします。デスクトップ用のプログラムがすべてをセットアップします。1ページ入力して GO を押すだけです。
 
-**ダウンロード：** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz)（build 1.00 beta 3t、2027年1月1日）。これと自分のディスク、借りたサーバーがあれば、ドールのいる自分のルームを立てられます。
+**ダウンロード：** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz)（build 1.00 beta 3u、2027年1月2日）。これと自分のディスク、借りたサーバーがあれば、ドールのいる自分のルームを立てられます。
 
 ![WESTERN WILDERNESS で敵を探し、狙い、ヘッドショットを決めるドール](docs/img/play/headshot.gif)
 
@@ -78,7 +78,7 @@ GO を押すと、すべてがインストールされ、ルームが立ち、�
 - ドールは、サーバーの中だけにある専用の小さなロビーから参加します。SaveMGO からは見えず、アカウントも成績もありません。
 - ルームは標準で**ランクなし**です。成績はサーバーの外に出ません。ランクありのリアルコンバットはホストが選べます。その場合も、数えられるのは本物のプレイヤーの成績だけです。
 - ルームが失われたりサーバーが再起動したりしても、ホストは自動で戻ります。
-- マップリストにはすべてのマップを入れられます。自分のディスクにあるマップと、MPO+ では SaveMGO のカスタムマップ（TANKER DECK、HELIPORT、GROZNYJ GRAD など）です。カスタムマップはサーバーが自動で取得し、ドールはどのマップでも動けます。
+- マップリストにはすべてのマップを入れられます。自分のディスクにあるマップと、MPO+ では SaveMGO のカスタムマップ（TANKER DECK、HELIPORT、GROZNYJ GRAD、SHAGOHOD'S HANGAR など）です。カスタムマップはサーバーが自動で取得し、ドールはどのマップでも動けます。
 
 ## 借りるサーバーの選び方
 

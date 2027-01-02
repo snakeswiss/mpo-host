@@ -6,7 +6,7 @@ MPO Host keeps a game of METAL GEAR SOLID: PORTABLE OPS (MPO) or PORTABLE OPS PL
 from a Linux server you rent. Bots, the **dolls**, fill the empty seats and play by the same rules as real players. A
 desktop program sets it all up: fill in one page, press GO.
 
-**Download:** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz) (build 1.00 beta 3t, 1 January 2027; [all versions](https://github.com/snakeswiss/mpo-host/releases)). With it, your own disc and a rented server you can open your own rooms with dolls.
+**Download:** [Windows](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_windows.zip) | [Linux](https://github.com/snakeswiss/mpo-host/releases/latest/download/MPO_Host_linux-x86_64.tar.gz) (build 1.00 beta 3u, 2 January 2027; [all versions](https://github.com/snakeswiss/mpo-host/releases)). With it, your own disc and a rented server you can open your own rooms with dolls.
 
 ![A doll hunts, aims and takes a headshot on WESTERN WILDERNESS](docs/img/play/headshot.gif)
 
@@ -100,8 +100,8 @@ To try it among friends first, give the room a password on that page. Once the r
 - Rooms are **unranked** by default: no statistics leave the server. A ranked Real Combat room is your choice; then only the
   real players' results count.
 - If the room is lost or the server restarts, the host comes back by itself.
-- Every map can be in your list: the ones on your disc and, on MPO+, SaveMGO's custom maps (TANKER DECK, HELIPORT, GROZNYJ GRAD
-  and the others), which the server fetches by itself. The dolls find their way on all of them.
+- Every map can be in your list: the ones on your disc and, on MPO+, SaveMGO's custom maps (TANKER DECK, HELIPORT, GROZNYJ GRAD,
+  SHAGOHOD'S HANGAR and the others), which the server fetches by itself. The dolls find their way on all of them.
 
 ## Which server to rent
 

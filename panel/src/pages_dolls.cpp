@@ -134,7 +134,7 @@ void App::LoadUnit(int slot) {
 void App::SaveDolls() {
     Json a = HostArgs();
     for (const char* k : {"count", "team", "auto_min", "auto_max", "ranked_floor"}) a.Set(k, dolls_[k].Int());
-    a.Set("seat_for_player", dolls_["seat_for_player"].Truthy());
+    a.Set("seat_for_player", true);
     Json names = Json::Array(), slots = Json::Array();
     const bool plus = CurGame() == GAME_PLUS;
     for (int i = 0; i < kDollsMax; ++i) {
@@ -323,8 +323,6 @@ void App::PageDolls() {
     Section(T("l_dolls_count"));
     if (const int d = ValueRow("dcount", T("l_dolls_number"), std::to_string(count).c_str(), T("l_dolls_number"), TF("h_dolls_number", most)))
         dolls_.Set("count", std::clamp(count + d, 0, std::min(most, kDollsMax)));
-    if (ValueRow("dseat", T("l_seat_player"), dolls_["seat_for_player"].Truthy() ? T("v_on") : T("v_off"), T("l_seat_player"), T("h_seat_player")))
-        dolls_.Set("seat_for_player", !dolls_["seat_for_player"].Truthy());
     static const char* const kTeams[3] = {"v_auto", "v_red", "v_blue"};
     if (const int d = ValueRow("dteam", T("l_dolls_team"), T(kTeams[std::clamp(dolls_["team"].Int(), 0, 2)]), T("l_dolls_team"), T("h_dolls_team")))
         dolls_.Set("team", (dolls_["team"].Int() + d + 3) % 3);

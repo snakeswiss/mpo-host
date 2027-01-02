@@ -42,7 +42,8 @@ def normalize(cfg):
     for k in ("count", "level", "team", "auto_min", "auto_max", "ranked_floor"):
         if isinstance(cfg.get(k), int) and not isinstance(cfg.get(k), bool):
             d[k] = cfg[k]
-    for k in ("auto", "seat_for_player", "host_notices"):
+    # seat_for_player stays true: with dolls in every seat each further player reads P1059, and SaveMGO still shows free seats
+    for k in ("auto", "host_notices"):
         if isinstance(cfg.get(k), bool):
             d[k] = cfg[k]
     slots = cfg.get("slots") if isinstance(cfg.get("slots"), list) else []
@@ -131,7 +132,7 @@ def apply_host_fields(cfg, req, most):
     if "seat_for_player" in req:
         if not isinstance(req["seat_for_player"], bool):
             raise Fail("seat_for_player: true or false", "bad_json")
-        c["seat_for_player"] = req["seat_for_player"]
+        c["seat_for_player"] = True              # an older program may still send false
     if "host_notices" in req:
         if not isinstance(req["host_notices"], bool):
             raise Fail("host_notices: true or false", "bad_json")
